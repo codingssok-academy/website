@@ -3,9 +3,8 @@
  * /api/parent/lookup?name=학생이름
  *
  * 노션 피드백 DB에서 해당 학생의 피드백을 가져온다.
- * 로그인 불필요. 학생 이름 매칭만으로 조회.
- *
- * 자현 명시 "노션 자료 로딩 너무 길어" — 직렬 child block fetch 제거 + 모든 fetch에 timeout.
+ * 인증된 학부모의 자녀 접근 권한 또는 교사/관리자 권한을 확인한 후 조회한다.
+ * 상세 내용은 제한된 동시 요청과 timeout을 사용한다.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -16,15 +15,12 @@ import { findReferenceParentCode } from "@/lib/parent-code-reference";
 import { callParentPortalEdge } from "@/lib/parent-edge";
 import { canParentSessionReadStudentFromDatabase, hasDatabaseAdmin } from "@/lib/postgres-admin";
 import { canParentSessionReadStudent } from "@/lib/parent-session-access";
-import { queryNotionFeedbackPagesByStudent } from "@/lib/notion-feedback";
-
-const NOTION_KEY = process.env.NOTION_API_KEY || "";
-const FEEDBACK_DB = "3279bd0e-91c9-802f-b0bf-e8336861f74c";
-const HEADERS = {
-    "Authorization": `Bearer ${NOTION_KEY}`,
-    "Notion-Version": "2022-06-28",
-    "Content-Type": "application/json",
-};
+import { getNotionFeedbackHeaders, queryNotionFeedbackPagesByStudent } from "@/lib/notion-feedback";
+import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
+import {
+    FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE,
+    resolveNotionFeedbackConnection,
+} from "@/features/growth-v2/parent/notion-feedback-config";
 
 const DETAIL_CONCURRENCY = 5;
 
@@ -37,7 +33,7 @@ async function fetchWithTimeout(url: string, options: RequestInit, ms: number): 
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), ms);
     try {
-        return await fetch(url, { ...options, signal: ac.signal });
+        return await fetch(url, { ...options, signal: ac.signal, cache: "no-store" });
     } finally {
         clearTimeout(t);
     }
@@ -158,12 +154,12 @@ async function canReadStudentFeedback(req: NextRequest, name: string) {
     }
 }
 
-async function getPageContent(pageId: string): Promise<PageContent> {
+async function getPageContent(pageId: string, headers: HeadersInit): Promise<PageContent> {
     let res: Response;
     try {
         res = await fetchWithTimeout(
             `https://api.notion.com/v1/blocks/${pageId}/children?page_size=100`,
-            { headers: HEADERS },
+            { headers },
             3500,
         );
     } catch {
@@ -217,11 +213,18 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: "학부모 인증이 필요합니다." }, { status: 403 });
     }
 
-    if (!NOTION_KEY) {
-        return NextResponse.json({ error: "서비스 일시 중단" }, { status: 503 });
+    const connection = resolveNotionFeedbackConnection();
+    if (!connection) {
+        return NextResponse.json(
+            usesHashedStudentAccessCodes()
+                ? { code: "FEEDBACK_NOT_CONFIGURED", error: FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE }
+                : { error: "서비스 일시 중단" },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+        );
     }
 
     try {
+        const feedbackHeaders = getNotionFeedbackHeaders(connection);
         const pages = await queryNotionFeedbackPagesByStudent(name);
 
         if (pages.length === 0) {
@@ -239,7 +242,7 @@ export async function GET(req: NextRequest) {
             DETAIL_CONCURRENCY,
             async (page: any) => {
                 const props = page.properties;
-                const { sections, files } = await getPageContent(page.id);
+                const { sections, files } = await getPageContent(page.id, feedbackHeaders);
                 return {
                     id: page.id,
                     date: props["피드백 날짜"]?.date?.start || null,

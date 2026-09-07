@@ -1,7 +1,10 @@
 import { env } from "@/lib/env";
 import { normalizeStudentName } from "@/lib/student-family";
+import {
+    resolveNotionFeedbackConnection,
+    type NotionFeedbackConnection,
+} from "@/features/growth-v2/parent/notion-feedback-config";
 
-const DEFAULT_FEEDBACK_DB_ID = "3279bd0e-91c9-802f-b0bf-e8336861f74c";
 const NOTION_VERSION = "2022-06-28";
 const STUDENT_NAME_PROPERTY = "학생 이름";
 const FEEDBACK_DATE_PROPERTY = "피드백 날짜";
@@ -30,16 +33,15 @@ export function createNotionStudentId(name: string) {
 }
 
 export function isNotionFeedbackConfigured() {
-    return Boolean(process.env.NOTION_API_KEY && getNotionFeedbackDatabaseId());
+    return resolveNotionFeedbackConnection() !== null;
 }
 
-function getNotionFeedbackDatabaseId() {
-    return process.env.NOTION_FEEDBACK_DB_ID || DEFAULT_FEEDBACK_DB_ID;
-}
-
-export function getNotionFeedbackHeaders() {
+export function getNotionFeedbackHeaders(
+    connection: NotionFeedbackConnection | null = resolveNotionFeedbackConnection(),
+) {
+    if (!connection) throw new Error("수업 피드백 연결이 설정되지 않았습니다.");
     return {
-        Authorization: `Bearer ${process.env.NOTION_API_KEY || ""}`,
+        Authorization: `Bearer ${connection.apiKey}`,
         "Notion-Version": NOTION_VERSION,
         "Content-Type": "application/json",
     };
@@ -59,9 +61,8 @@ export async function queryNotionFeedbackPagesByStudent(
     studentName: string,
     options: QueryStudentFeedbackOptions = {},
 ) {
-    const notionKey = process.env.NOTION_API_KEY || "";
-    const databaseId = getNotionFeedbackDatabaseId();
-    if (!notionKey || !databaseId) return [];
+    const connection = resolveNotionFeedbackConnection();
+    if (!connection) return [];
 
     const pageSize = options.pageSize ?? 100;
     const maxPages = options.maxPages ?? Number.POSITIVE_INFINITY;
@@ -72,10 +73,10 @@ export async function queryNotionFeedbackPagesByStudent(
 
     do {
         const queryRes = await fetchWithTimeout(
-            `https://api.notion.com/v1/databases/${databaseId}/query`,
+            `https://api.notion.com/v1/databases/${connection.databaseId}/query`,
             {
                 method: "POST",
-                headers: getNotionFeedbackHeaders(),
+                headers: getNotionFeedbackHeaders(connection),
                 body: JSON.stringify({
                     filter: { property: STUDENT_NAME_PROPERTY, rich_text: { equals: studentName } },
                     sorts: [{ property: FEEDBACK_DATE_PROPERTY, direction: "descending" }],
