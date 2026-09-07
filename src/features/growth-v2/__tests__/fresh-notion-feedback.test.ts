@@ -15,7 +15,7 @@ function withProperty(name: string, property: unknown) {
 
 describe("fresh Notion published-child feedback", () => {
     beforeEach(() => { vi.resetAllMocks(); vi.stubGlobal("fetch", fetchMock); });
-    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
     it("queries by student UUID AND completion AND explicit publication, never by name", async () => {
         reply(list([]));
@@ -117,5 +117,35 @@ describe("fresh Notion published-child feedback", () => {
         fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
         await expect(read()).rejects.toMatchObject({ reason: "unavailable" });
         expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the timeout active while reading the response body, then clears the timer", async () => {
+        vi.useFakeTimers();
+        fetchMock.mockImplementationOnce(async (_url, options) => ({
+            ok: true,
+            json: () => new Promise((_resolve, reject) => {
+                options.signal.addEventListener("abort", () => reject(new DOMException("fake body timeout", "AbortError")));
+            }),
+        }));
+        const assertion = expect(read()).rejects.toMatchObject({ reason: "timeout" });
+        await vi.advanceTimersByTimeAsync(4001);
+        await assertion;
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("stops at the overall deadline before making the next request", async () => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+        fetchMock.mockImplementationOnce(async () => {
+            clock.mockReturnValue(27_000);
+            return Response.json(list([], "next"));
+        });
+        await expect(read()).rejects.toMatchObject({ reason: "timeout" });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects an overlong history rather than returning the first 20 pages", async () => {
+        for (let index = 0; index < 20; index += 1) reply(list([], "page-" + index));
+        await expect(read()).rejects.toMatchObject({ reason: "invalid" });
+        expect(fetchMock).toHaveBeenCalledTimes(20);
     });
 });

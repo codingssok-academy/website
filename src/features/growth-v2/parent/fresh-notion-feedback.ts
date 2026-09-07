@@ -1,4 +1,4 @@
-import { fetchWithTimeout, getNotionFeedbackHeaders } from "@/lib/notion-feedback";
+import { getNotionFeedbackHeaders } from "@/lib/notion-feedback";
 import type { NotionFeedbackConnection } from "./notion-feedback-config";
 
 type Json = Record<string, unknown>;
@@ -80,17 +80,19 @@ export async function readFreshNotionFeedback(
     async function request(path: string, body?: Json): Promise<Json> {
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw new FreshNotionFeedbackError("timeout");
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Math.min(4000, remaining));
         try {
-            const response = await fetchWithTimeout(`https://api.notion.com/v1/${path}`, {
-                method: body ? "POST" : "GET", headers, redirect: "error",
+            const response = await fetch(`https://api.notion.com/v1/${path}`, {
+                method: body ? "POST" : "GET", headers, redirect: "error", cache: "no-store", signal: controller.signal,
                 ...(body ? { body: JSON.stringify(body) } : {}),
-            }, Math.min(4000, remaining));
+            });
             if (!response.ok) throw new FreshNotionFeedbackError("unavailable");
             return record(await response.json());
         } catch (error) {
             if (error instanceof FreshNotionFeedbackError) throw error;
-            throw new FreshNotionFeedbackError(record(error).name === "AbortError" ? "timeout" : "unavailable");
-        }
+            throw new FreshNotionFeedbackError(controller.signal.aborted || record(error).name === "AbortError" ? "timeout" : "unavailable");
+        } finally { clearTimeout(timer); }
     }
     async function list(path: string, body?: Json): Promise<Json[]> {
         const results: Json[] = [];

@@ -17,10 +17,8 @@ import { canParentSessionReadStudentFromDatabase, hasDatabaseAdmin } from "@/lib
 import { canParentSessionReadStudent } from "@/lib/parent-session-access";
 import { getNotionFeedbackHeaders, queryNotionFeedbackPagesByStudent } from "@/lib/notion-feedback";
 import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
-import {
-    FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE,
-    resolveNotionFeedbackConnection,
-} from "@/features/growth-v2/parent/notion-feedback-config";
+import { resolveNotionFeedbackConnection } from "@/features/growth-v2/parent/notion-feedback-config";
+import { freshNotionFeedbackResponse } from "@/features/growth-v2/parent/fresh-notion-response";
 
 const DETAIL_CONCURRENCY = 5;
 
@@ -208,6 +206,8 @@ export async function GET(req: NextRequest) {
         }
     } catch { /* Redis 없어도 동작 */ }
 
+    if (usesHashedStudentAccessCodes()) return freshNotionFeedbackResponse(req, name);
+
     const authorized = await canReadStudentFeedback(req, name);
     if (!authorized) {
         return NextResponse.json({ error: "학부모 인증이 필요합니다." }, { status: 403 });
@@ -216,9 +216,7 @@ export async function GET(req: NextRequest) {
     const connection = resolveNotionFeedbackConnection();
     if (!connection) {
         return NextResponse.json(
-            usesHashedStudentAccessCodes()
-                ? { code: "FEEDBACK_NOT_CONFIGURED", error: FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE }
-                : { error: "서비스 일시 중단" },
+            { error: "서비스 일시 중단" },
             { status: 503, headers: { "Cache-Control": "no-store" } },
         );
     }
