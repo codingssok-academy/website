@@ -239,7 +239,6 @@ export default function LearningDashboard() {
         return () => window.removeEventListener("resize", detect);
     }, []);
 
-    if (isMobile) return <StudentHomeScreen />;
     const { progress: userProgress } = useUserProgress();
     const [courseProgress, setCourseProgress] = useState<Record<string, number>>({});
     const [isLoading, setIsLoading] = useState(true);
@@ -276,6 +275,10 @@ export default function LearningDashboard() {
     const handleCourseSelect3D = useCallback((courseId: string) => {
         router.push(`/dashboard/learning/courses/${courseId}`);
     }, [router]);
+
+    // Keep every Hook above the responsive return so resizing never changes
+    // their call order. Mobile rendering must not wait for desktop progress.
+    if (isMobile) return <StudentHomeScreen />;
 
     if (isLoading) {
         return (
