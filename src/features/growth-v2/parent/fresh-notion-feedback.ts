@@ -28,7 +28,7 @@ export interface FreshNotionFeedback {
     attitude: string;
     understanding: string;
     notes: string;
-    files: { name: string; url: string; type: string }[];
+    files: { name: string; url: string; type: string; blockId?: string }[];
 }
 
 function isPublishedForStudent(page: Json, studentId: string, databaseId: string) {
@@ -63,7 +63,10 @@ function publicFile(block: Json): FreshNotionFeedback["files"][number] | null {
         const parsed = new URL(url);
         if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
     } catch { return null; }
-    return { name: text(data.name) || richText(data.caption) || "첨부파일", url, type };
+    return {
+        name: text(data.name) || richText(data.caption) || "첨부파일", url, type,
+        ...(uuid(block.id) ? { blockId: text(block.id) } : {}),
+    };
 }
 
 // Call only after the signed session/RLS resolver has selected one active student.
@@ -71,8 +74,10 @@ function publicFile(block: Json): FreshNotionFeedback["files"][number] | null {
 export async function readFreshNotionFeedback(
     student: { id: string; name: string },
     connection: NotionFeedbackConnection,
+    options: { pageId?: string } = {},
 ): Promise<FreshNotionFeedback[]> {
-    if (!uuid(student.id) || !uuid(connection.databaseId) || !connection.apiKey) {
+    if (!uuid(student.id) || !uuid(connection.databaseId) || !connection.apiKey
+        || (options.pageId !== undefined && !uuid(options.pageId))) {
         throw new FreshNotionFeedbackError("invalid");
     }
     const headers = getNotionFeedbackHeaders(connection);
@@ -114,7 +119,9 @@ export async function readFreshNotionFeedback(
         // Never return a truncated history as if it were complete.
         throw new FreshNotionFeedbackError("invalid");
     }
-    const pages = await list(`databases/${connection.databaseId}/query`, {
+    const pages = options.pageId
+        ? [await request(`pages/${options.pageId}`)]
+        : await list(`databases/${connection.databaseId}/query`, {
         filter: { and: [
             { property: "학생 ID", rich_text: { equals: student.id } },
             { property: "피드백 상태", status: { equals: "완료" } },
@@ -122,7 +129,8 @@ export async function readFreshNotionFeedback(
         ] },
         sorts: [{ property: "피드백 날짜", direction: "descending" }],
     });
-    const allowed = pages.filter(page => isPublishedForStudent(page, student.id, connection.databaseId));
+    const allowed = pages.filter(page => isPublishedForStudent(page, student.id, connection.databaseId)
+        && (!options.pageId || uuid(page.id) === uuid(options.pageId)));
     const results: FreshNotionFeedback[] = [];
     // Sequential reads avoid a request burst. A shared deadline bounds long histories.
     for (const page of allowed) {

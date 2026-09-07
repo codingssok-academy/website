@@ -4,6 +4,7 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { isProtectedFeedbackPdfLink } from "@/features/growth-v2/parent/feedback-pdf-link";
 import {
     clearParentClientAuth,
     PARENT_STUDENT_KEY,
@@ -15,6 +16,7 @@ interface FeedbackFile {
     name: string;
     url: string;
     type: string;
+    previewUrl?: string;
 }
 
 interface Feedback {
@@ -332,7 +334,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                                                     >
                                                         {file.name}
                                                     </span>
-                                                    <a
+                                                    {file.url && <a
                                                         href={file.url}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
@@ -353,18 +355,22 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                                                         >
                                                             open_in_new
                                                         </span>
-                                                    </a>
+                                                    </a>}
                                                 </div>
-                                                <iframe
-                                                    src={`/api/proxy-pdf?url=${encodeURIComponent(file.url)}`}
+                                                {isProtectedFeedbackPdfLink(file.previewUrl) ? <iframe
+                                                    src={file.previewUrl}
                                                     title={file.name}
+                                                    referrerPolicy="no-referrer"
+                                                    loading="lazy"
                                                     style={{
                                                         width: "100%",
                                                         height: "60vh",
                                                         border: "none",
                                                         display: "block",
                                                     }}
-                                                />
+                                                /> : <p style={{ padding: "12px", fontSize: 12, color: "#64748b" }}>
+                                                    {file.url ? "이 파일은 ‘새 탭’으로 열어 확인해주세요." : "파일 연결을 확인해야 합니다. 선생님께 문의해주세요."}
+                                                </p>}
                                             </div>
                                         )
                                     )}

@@ -202,6 +202,22 @@ describe("parent feedback lookup connection and access handling", () => {
             totalFeedbacks: 0, feedbacks: [], message: "아직 공개된 수업 피드백이 없습니다." });
     });
 
+    it("does not disclose the signed source URL of a PDF in the lookup response", async () => {
+        configureFresh(); const page = fakeNotionPage();
+        const blockId = "44444444-4444-4444-8444-444444444444";
+        reply(list([page]));
+        reply(list([block("heading_2", "학부모 공개 첨부"), { id: blockId, type: "pdf", pdf: {
+            type: "file", file: { url: "https://s3.us-west-2.amazonaws.com/secure.notion-static.com/fake.pdf?fake-secret=not-for-client" },
+        } }])); reply(page);
+        const response = await request(); const body = await response.json();
+        expect(response.status).toBe(200);
+        const file = body.feedbacks[0].files[0];
+        expect(file.url).toContain("/api/parent/feedback-pdf?"); expect(file.previewUrl).toBe(file.url);
+        expect(file.url).toContain("blockId=" + blockId);
+        expect(JSON.stringify(body)).not.toContain("fake-secret");
+        expect(JSON.stringify(body)).not.toContain("amazonaws.com");
+    });
+
     it.each([401, 403, 429, 500, 503])("does not fall back or return successful empty data for Notion HTTP %s", async status => {
         configureFresh(); mocks.fetch.mockResolvedValueOnce(new Response(null, { status }));
         const response = await request();

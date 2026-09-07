@@ -5,6 +5,7 @@ import { PARENT_SESSION_COOKIE, verifyParentSessionToken } from "@/lib/parent-se
 import { resolveFreshDashboardStudent, type FreshDashboardStudent } from "./fresh-dashboard";
 import { FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE, resolveNotionFeedbackConnection } from "./notion-feedback-config";
 import { FreshNotionFeedbackError, readFreshNotionFeedback } from "./fresh-notion-feedback";
+import { feedbackPdfLink, isFeedbackPdf, isFeedbackUuid } from "./feedback-pdf-link";
 
 function json(body: unknown, status = 200) {
     return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -31,7 +32,15 @@ export async function freshNotionFeedbackResponse(req: NextRequest, name: string
             found: feedbacks.length > 0,
             studentName: student.name,
             totalFeedbacks: feedbacks.length,
-            feedbacks,
+            feedbacks: feedbacks.map(feedback => ({
+                ...feedback,
+                files: feedback.files.map(file => {
+                    if (!isFeedbackPdf(file)) return { name: file.name, url: file.url, type: file.type };
+                    const url = file.blockId && isFeedbackUuid(file.blockId) && isFeedbackUuid(feedback.id)
+                        ? feedbackPdfLink(student.name, feedback.id, file.blockId) : "";
+                    return { name: file.name, type: "pdf", url, previewUrl: url };
+                }),
+            })),
             ...(feedbacks.length === 0 ? { message: "아직 공개된 수업 피드백이 없습니다." } : {}),
         });
     } catch (error) {

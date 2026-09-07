@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PARENT_STUDENT_KEY } from "@/lib/parent-client-auth";
 import { FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE } from "../parent/notion-feedback-config";
+import { feedbackPdfLink, isProtectedFeedbackPdfLink } from "../parent/feedback-pdf-link";
 
 vi.mock("framer-motion", () => ({
     motion: {
@@ -52,4 +53,35 @@ describe("existing parent page displays fresh feedback responses", () => {
         expect(screen.getByText("가짜 공개 안내")).toBeInTheDocument();
         expect(screen.queryByText("서비스 일시 중단")).not.toBeInTheDocument();
     });
+
+    it("uses only the protected PDF route for both the frame and new-tab link", async () => {
+        const url = feedbackPdfLink("가짜학생", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444");
+        fetchMock.mockResolvedValue(Response.json({ found: true, totalFeedbacks: 1, feedbacks: [{
+            id: "fake-page", date: "2026-09-07", studentName: "가짜학생", status: "완료", contentLearned: "가짜 PDF 안내",
+            files: [{ name: "가짜 PDF", type: "pdf", url, previewUrl: url }],
+        }] }));
+        render(<ParentFeedbackPage />);
+        const frame = await screen.findByTitle("가짜 PDF");
+        expect(frame).toHaveAttribute("src", url);
+        expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+        expect(screen.getByRole("link", { name: /새 탭/ })).toHaveAttribute("href", url);
+        expect(document.querySelector('iframe[src*="proxy-pdf"]')).toBeNull();
+    });
+
+    it("keeps legacy links without using the retired open proxy", async () => {
+        fetchMock.mockResolvedValue(Response.json({ found: true, totalFeedbacks: 1, feedbacks: [{
+            id: "fake-page", date: "2026-09-07", studentName: "가짜학생", status: "완료",
+            files: [{ name: "가짜 이전 PDF", type: "pdf", url: "https://files.invalid/old.pdf" }],
+        }] }));
+        render(<ParentFeedbackPage />);
+        expect(await screen.findByText("이 파일은 ‘새 탭’으로 열어 확인해주세요.")).toBeInTheDocument();
+        expect(document.querySelector("iframe")).toBeNull();
+        expect(screen.getByRole("link", { name: /새 탭/ })).toHaveAttribute("href", "https://files.invalid/old.pdf");
+    });
+
+    it.each(["https://attacker.invalid/pdf", "//attacker.invalid/pdf", "/api/proxy-pdf?url=fake", "javascript:alert(1)"])(
+        "does not embed an unprotected preview URL: %s", value => {
+            expect(isProtectedFeedbackPdfLink(value)).toBe(false);
+        },
+    );
 });
