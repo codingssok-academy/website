@@ -53,6 +53,18 @@ const nextConfig: NextConfig = {
         source: '/(.*)',
         headers: securityHeaders,
       },
+      // Next's Node response writer preserves config headers already present.
+      // Pin these stricter values after the general rule for this PDF route only.
+      {
+        source: '/api/parent/feedback-pdf',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          {
+            key: 'Content-Security-Policy',
+            value: "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+          },
+        ],
+      },
       // 교재 HTML에 CORP 헤더 추가 (iframe 로딩 허용)
       {
         source: '/learn/:path*',
