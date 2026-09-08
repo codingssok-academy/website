@@ -1,5 +1,6 @@
 // XSS-safe: all HTML rendered via sanitizeHTML (DOMPurify-backed). See @/lib/sanitize.
 "use client";
+import { submissionWasSaved } from "@/features/growth-v2/student/save-submission";
 
 import { useState, useEffect, useRef, useCallback, use } from "react";
 import { useRouter } from "next/navigation";
@@ -1405,7 +1406,7 @@ export default function BankProblemPage({
       : "오답";
 
     const supabase = createClient();
-    await supabase.from("code_submissions").insert({
+    const saved = await submissionWasSaved(() => supabase.from("code_submissions").insert({
       user_id: user.id,
       problem_id: problem.id,
       language,
@@ -1413,7 +1414,12 @@ export default function BankProblemPage({
       result,
       score,
       stdout: results.map((r) => r.got).join("\n---\n"),
-    });
+    }));
+    if (!saved) {
+      setSubmitResult({ success: false, score, xpEarned: 0, message: "실행 결과는 확인했지만 제출 기록을 저장하지 못했어요. 코드는 그대로 두고 잠시 후 다시 제출해 주세요." });
+      setSubmitting(false);
+      return;
+    }
 
     let xpEarned = 0;
     if (isCorrect) {
