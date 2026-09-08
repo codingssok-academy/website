@@ -41,18 +41,25 @@ export async function POST(req: NextRequest) {
     const input = form.get("file");
     let uploadedPath: string | null = null;
     let attachment: { storage_path: string; original_name: string; mime_type: string } | undefined;
-    if (input instanceof File && input.size > 0) {
+    if (input instanceof File && input.name) {
         const type = materialFileType(input.name, input.size);
         if (!type) return json({ error: "10MB 이하 PDF·PPT·PPTX만 올릴 수 있습니다." }, 400);
         uploadedPath = `${user.id}/${crypto.randomUUID()}.${type.extension}`;
-        const { error } = await db.storage.from(MATERIAL_BUCKET).upload(uploadedPath, input, { contentType: type.mime, upsert: false });
+        let error: unknown;
+        try { ({ error } = await db.storage.from(MATERIAL_BUCKET).upload(uploadedPath, input, { contentType: type.mime, upsert: false })); }
+        catch { return json({ error: "파일 업로드에 실패했습니다." }, 503); }
         if (error) return json({ error: "파일 업로드에 실패했습니다." }, 503);
         attachment = { storage_path: uploadedPath, original_name: input.name, mime_type: type.mime };
     }
-    const { error } = await db.from("unit_materials").upsert({ course_id: course, unit_id: unit, teacher_message: message,
-        uploaded_by: user.id, updated_at: new Date().toISOString(), ...attachment }, { onConflict: "course_id,unit_id" });
+    let error: unknown;
+    try { ({ error } = await db.from("unit_materials").upsert({ course_id: course, unit_id: unit, teacher_message: message,
+        uploaded_by: user.id, updated_at: new Date().toISOString(), ...attachment }, { onConflict: "course_id,unit_id" })); }
+    catch { error = true; }
     if (error) {
-        if (uploadedPath) await db.storage.from(MATERIAL_BUCKET).remove([uploadedPath]);
+        if (uploadedPath) {
+            try { await db.storage.from(MATERIAL_BUCKET).remove([uploadedPath]); }
+            catch { /* A failed cleanup must not turn a failed save into success. */ }
+        }
         return json({ error: "수업 자료 저장에 실패했습니다. 다시 시도해 주세요." }, 503);
     }
     return json({ saved: true });
