@@ -1,4 +1,5 @@
 # Explicit clipboard capture; key contents never appear in prompts or arguments.
+param([switch]$FakePrivateIntegration)
 $ErrorActionPreference = 'Stop'
 $taskDbKey = $null
 $taskNotionKey = $null
@@ -17,7 +18,11 @@ try {
     if ((Get-Clipboard -Raw) -eq $taskNotionKey) { Set-Clipboard -Value '' }
     $taskNotionKey = $taskNotionKey.Trim()
     $taskPayload = @{ databaseKey = $taskDbKey; notionKey = $taskNotionKey } | ConvertTo-Json -Compress
-    $taskPayload | node (Join-Path $PSScriptRoot 'fresh-parent-connection-session.mjs') --read-only
+    if ($FakePrivateIntegration) {
+        $taskPayload | node (Join-Path $PSScriptRoot 'fresh-parent-integration.mjs') --fake-private-integration
+    } else {
+        $taskPayload | node (Join-Path $PSScriptRoot 'fresh-parent-connection-session.mjs') --read-only
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Check failed' }
 } catch {
     Write-Output 'SESSION_STOPPED: cancelled, invalid input, or check failed; no key contents displayed.'
