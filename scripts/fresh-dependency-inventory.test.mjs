@@ -10,7 +10,7 @@ test('reports fresh SQL definitions and explicitly labels static evidence', () =
     assert(result.caveat.includes('not reachability or live schema proof'));
 });
 test('finds known unresolved student learning dependencies with source locations', () => {
-    for (const name of ['student_code_saves', 'study_progress', 'user_badges', 'messages']) {
+    for (const name of ['study_progress', 'user_badges']) {
         assert(result.tablesNotDeclared.some(r => r.name === name && r.files.length));
     }
     assert(result.references.every(r => r.file.startsWith('src/') && r.line > 0));

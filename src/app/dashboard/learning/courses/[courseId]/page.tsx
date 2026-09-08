@@ -932,7 +932,7 @@ export default function CourseDetailPage() {
             return;
         }
         setCompletionMessage("");
-        const persisted = await setUnitCompleted(unit.id, true);
+        const persisted = await setUnitCompleted(unit.id, true, allUnits.length);
         const nc = new Set(completedUnits); nc.add(unit.id);
         resetQuiz();
         if (user) {
@@ -941,8 +941,6 @@ export default function CourseDetailPage() {
             if (result?.levelUp) setLevelUpInfo({ level: result.level });
             trackMission("lesson_complete");
             checkAchievementBadges({ completedUnits: nc.size, codeRuns: 0, quizStreak: 0 });
-            const prog = Math.round((nc.size / allUnits.length) * 100);
-            await supabase.from("user_course_progress").upsert({ user_id: user.id, course_id: courseId, progress: prog, completed_lessons: Array.from(nc) }, { onConflict: "user_id,course_id" });
         }
         if (!persisted.savedToCloud && persisted.savedLocally) {
             setCompletionMessage("수업 완료는 이 기기에 저장됐습니다. 인터넷 연결 후 다시 동기화해 주세요.");

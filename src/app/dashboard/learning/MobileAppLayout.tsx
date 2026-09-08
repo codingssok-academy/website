@@ -17,7 +17,7 @@ function MobileHeader() {
     const levelInfo = getLevelTitle(progress.level);
     const [hasNotif, setHasNotif] = useState(false);
 
-    /* Check for unread notifications (homework + chat combined) */
+    /* Student's unread direct replies. Same schema as the student chat screen. */
     useEffect(() => {
         if (!user) return;
         let cancelled = false;
@@ -28,10 +28,10 @@ function MobileHeader() {
                 const sb = createClient();
 
                 const { count } = await sb
-                    .from("messages")
+                    .from("direct_messages")
                     .select("id", { count: "exact", head: true })
-                    .eq("recipient_id", user!.id)
-                    .eq("read", false);
+                    .eq("receiver_id", user!.id)
+                    .eq("is_read", false);
 
                 if (!cancelled) setHasNotif((count ?? 0) > 0);
             } catch {
