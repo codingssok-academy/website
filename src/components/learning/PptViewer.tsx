@@ -9,6 +9,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import { createClient } from "@/lib/supabase";
+import { PrivateCourseMaterial } from "@/features/growth-v2/student/PrivateCourseMaterial";
 
 interface PptViewerProps {
     courseId: string;
@@ -27,7 +28,10 @@ interface UnitMaterial {
     updated_at: string;
 }
 
-export default function PptViewer({ courseId, unitId, unitTitle }: PptViewerProps) {
+export default function PptViewer(props: PptViewerProps) {
+    return <PrivateCourseMaterial {...props} legacy={<LegacyPptViewer {...props} />} />;
+}
+function LegacyPptViewer({ courseId, unitId, unitTitle }: PptViewerProps) {
     const [material, setMaterial] = useState<UnitMaterial | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);

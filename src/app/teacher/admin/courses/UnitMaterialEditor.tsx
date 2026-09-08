@@ -10,6 +10,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { createClient } from "@/lib/supabase";
+import { PrivateCourseMaterial } from "@/features/growth-v2/student/PrivateCourseMaterial";
 
 interface Props {
     courseId: string;
@@ -19,7 +20,10 @@ interface Props {
 
 const STORAGE_BUCKET = "course-materials";
 
-export default function UnitMaterialEditor({ courseId, unitId, unitTitle }: Props) {
+export default function UnitMaterialEditor(props: Props) {
+    return <PrivateCourseMaterial {...props} editor legacy={<LegacyUnitMaterialEditor {...props} />} />;
+}
+function LegacyUnitMaterialEditor({ courseId, unitId, unitTitle }: Props) {
     const [pptUrl, setPptUrl] = useState<string>("");
     const [pptFilename, setPptFilename] = useState<string>("");
     const [message, setMessage] = useState<string>("");
