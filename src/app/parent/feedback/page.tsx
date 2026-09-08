@@ -4,6 +4,7 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { BookOpen, CalendarDays, ChevronDown, ClipboardList, ExternalLink, FileText, Info, SearchX, Smile, TrendingUp, type LucideIcon } from "lucide-react";
 import { isProtectedFeedbackPdfLink } from "@/features/growth-v2/parent/feedback-pdf-link";
 import {
     clearParentClientAuth,
@@ -41,13 +42,13 @@ interface LookupResult {
 }
 
 function FeedbackSection({
-    icon,
+    icon: Icon,
     title,
     content,
     color,
     bg,
 }: {
-    icon: string;
+    icon: LucideIcon;
     title: string;
     content: string;
     color: string;
@@ -69,16 +70,7 @@ function FeedbackSection({
                     marginBottom: 6,
                 }}
             >
-                <span
-                    className="material-symbols-outlined"
-                    style={{
-                        fontSize: 15,
-                        color,
-                        fontVariationSettings: "'FILL' 1",
-                    }}
-                >
-                    {icon}
-                </span>
+                <Icon size={16} aria-hidden="true" style={{ color, flexShrink: 0 }} />
                 <span style={{ fontSize: 11, fontWeight: 800, color }}>{title}</span>
             </div>
             <p
@@ -88,6 +80,7 @@ function FeedbackSection({
                     lineHeight: 1.7,
                     margin: 0,
                     whiteSpace: "pre-wrap",
+                    overflowWrap: "anywhere",
                 }}
             >
                 {content}
@@ -113,6 +106,8 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
         >
             {/* Card header */}
             <button
+                type="button"
+                aria-expanded={expanded}
                 onClick={() => setExpanded(prev => !prev)}
                 style={{
                     width: "100%",
@@ -120,6 +115,8 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 10,
+                    minHeight: 64,
                     background: "transparent",
                     border: "none",
                     cursor: "pointer",
@@ -128,7 +125,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                     borderBottom: expanded ? "1px solid #f1f5f9" : "none",
                 }}
             >
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
                     <div
                         style={{
                             width: 36,
@@ -141,18 +138,9 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             flexShrink: 0,
                         }}
                     >
-                        <span
-                            className="material-symbols-outlined"
-                            style={{
-                                fontSize: 18,
-                                color: "#2563eb",
-                                fontVariationSettings: "'FILL' 1",
-                            }}
-                        >
-                            calendar_month
-                        </span>
+                        <CalendarDays size={18} color="#2563eb" aria-hidden="true" />
                     </div>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
                             {fb.date ?? "날짜 미지정"}
                         </div>
@@ -162,7 +150,6 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                                     fontSize: 11,
                                     color: "#64748b",
                                     marginTop: 2,
-                                    maxWidth: 200,
                                     overflow: "hidden",
                                     textOverflow: "ellipsis",
                                     whiteSpace: "nowrap",
@@ -173,13 +160,15 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                         )}
                     </div>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
                     <span
                         style={{
                             padding: "3px 10px",
                             borderRadius: 999,
                             fontSize: 10,
                             fontWeight: 700,
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
                             background: fb.status === "완료" ? "#dcfce7" : "#fef3c7",
                             color: fb.status === "완료" ? "#166534" : "#92400e",
                         }}
@@ -187,12 +176,12 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                         {fb.status}
                     </span>
                     <motion.span
-                        className="material-symbols-outlined"
+                        aria-hidden="true"
                         animate={{ rotate: expanded ? 180 : 0 }}
                         transition={{ duration: 0.2 }}
-                        style={{ fontSize: 18, color: "#94a3b8" }}
+                        style={{ display: "flex", color: "#94a3b8", flexShrink: 0 }}
                     >
-                        expand_more
+                        <ChevronDown size={18} />
                     </motion.span>
                 </div>
             </button>
@@ -217,7 +206,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                         >
                             {fb.contentLearned && (
                                 <FeedbackSection
-                                    icon="menu_book"
+                                    icon={BookOpen}
                                     title="배운 내용"
                                     content={fb.contentLearned}
                                     color="#2563eb"
@@ -226,7 +215,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             )}
                             {fb.homework && (
                                 <FeedbackSection
-                                    icon="assignment"
+                                    icon={ClipboardList}
                                     title="과제"
                                     content={fb.homework}
                                     color="#ea580c"
@@ -235,7 +224,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             )}
                             {fb.attitude && (
                                 <FeedbackSection
-                                    icon="sentiment_satisfied"
+                                    icon={Smile}
                                     title="수업 태도"
                                     content={fb.attitude}
                                     color="#16a34a"
@@ -244,7 +233,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             )}
                             {fb.understanding && (
                                 <FeedbackSection
-                                    icon="trending_up"
+                                    icon={TrendingUp}
                                     title="이해도 및 성취도"
                                     content={fb.understanding}
                                     color="#2563eb"
@@ -253,7 +242,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             )}
                             {fb.notes && (
                                 <FeedbackSection
-                                    icon="info"
+                                    icon={Info}
                                     title="특이사항"
                                     content={fb.notes}
                                     color="#64748b"
@@ -314,22 +303,15 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                                                         gap: 6,
                                                     }}
                                                 >
-                                                    <span
-                                                        className="material-symbols-outlined"
-                                                        style={{
-                                                            fontSize: 14,
-                                                            color: "#ef4444",
-                                                            fontVariationSettings: "'FILL' 1",
-                                                        }}
-                                                    >
-                                                        picture_as_pdf
-                                                    </span>
+                                                    <FileText size={16} color="#ef4444" aria-hidden="true" style={{ flexShrink: 0 }} />
                                                     <span
                                                         style={{
                                                             fontSize: 11,
                                                             fontWeight: 700,
                                                             color: "#334155",
                                                             flex: 1,
+                                                            minWidth: 0,
+                                                            overflowWrap: "anywhere",
                                                         }}
                                                     >
                                                         {file.name}
@@ -346,15 +328,15 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                                                             display: "flex",
                                                             alignItems: "center",
                                                             gap: 2,
+                                                            minHeight: 44,
+                                                            minWidth: 44,
+                                                            justifyContent: "center",
+                                                            flexShrink: 0,
+                                                            whiteSpace: "nowrap",
                                                         }}
                                                     >
                                                         새 탭
-                                                        <span
-                                                            className="material-symbols-outlined"
-                                                            style={{ fontSize: 11 }}
-                                                        >
-                                                            open_in_new
-                                                        </span>
+                                                        <ExternalLink size={13} aria-hidden="true" />
                                                     </a>}
                                                 </div>
                                                 {isProtectedFeedbackPdfLink(file.previewUrl) ? <iframe
@@ -518,17 +500,7 @@ export default function ParentFeedbackPage() {
                         border: "1px solid #e2e8f0",
                     }}
                 >
-                    <span
-                        className="material-symbols-outlined"
-                        style={{
-                            fontSize: 48,
-                            color: "#cbd5e1",
-                            display: "block",
-                            marginBottom: 12,
-                        }}
-                    >
-                        search_off
-                    </span>
+                    <SearchX size={48} color="#cbd5e1" aria-hidden="true" style={{ display: "block", margin: "0 auto 12px" }} />
                     <div style={{ fontSize: 14, color: "#64748b", fontWeight: 600 }}>
                         {result.message || "피드백을 불러오지 못했습니다."}
                     </div>

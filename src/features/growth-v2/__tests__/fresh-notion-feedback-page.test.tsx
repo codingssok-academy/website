@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PARENT_STUDENT_KEY } from "@/lib/parent-client-auth";
 import { FRESH_FEEDBACK_NOT_CONFIGURED_MESSAGE } from "../parent/notion-feedback-config";
@@ -54,6 +54,25 @@ describe("existing parent page displays fresh feedback responses", () => {
         expect(screen.queryByText("서비스 일시 중단")).not.toBeInTheDocument();
     });
 
+    it("uses local SVG icons, preserves a one-line badge and toggles accessibly", async () => {
+        fetchMock.mockResolvedValue(Response.json({ found: true, totalFeedbacks: 1, feedbacks: [{
+            id: "fake-layout", date: "2026-09-08", studentName: "가짜학생", status: "완료",
+            contentLearned: "길이가긴가짜학습내용".repeat(20), homework: "가짜 과제", attitude: "가짜 태도",
+            understanding: "가짜 성취", notes: "가짜 안내", files: [],
+        }] }));
+        const { container } = render(<ParentFeedbackPage />);
+        const toggle = await screen.findByRole("button", { name: /2026-09-08/ });
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+        expect(container.querySelector(".material-symbols-outlined")).toBeNull();
+        expect(container.querySelectorAll('svg[aria-hidden="true"]').length).toBeGreaterThanOrEqual(6);
+        expect(screen.getByText("완료")).toHaveStyle({ whiteSpace: "nowrap", flexShrink: "0" });
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByText("가짜 과제")).not.toBeInTheDocument();
+        fireEvent.click(toggle);
+        expect(screen.getByText("가짜 과제")).toBeInTheDocument();
+    });
+
     it("uses only the protected PDF route for both the frame and new-tab link", async () => {
         const url = feedbackPdfLink("가짜학생", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444");
         fetchMock.mockResolvedValue(Response.json({ found: true, totalFeedbacks: 1, feedbacks: [{
@@ -65,6 +84,7 @@ describe("existing parent page displays fresh feedback responses", () => {
         expect(frame).toHaveAttribute("src", url);
         expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
         expect(screen.getByRole("link", { name: /새 탭/ })).toHaveAttribute("href", url);
+        expect(screen.getByRole("link", { name: /새 탭/ })).toHaveStyle({ minHeight: "44px", flexShrink: "0" });
         expect(document.querySelector('iframe[src*="proxy-pdf"]')).toBeNull();
     });
 
