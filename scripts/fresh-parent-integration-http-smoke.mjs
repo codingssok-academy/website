@@ -9,5 +9,14 @@ try {
     const response = await server.request('/api/parent/lookup?name=' + encodeURIComponent('가짜통합학생'), { headers: { cookie } });
     assert.equal(response.status, 200); assert.equal((await response.json()).totalFeedbacks, 0);
     assert(server.notionCalls() > 0);
-    console.log('PASS: isolated real Next HTTP login -> cookie -> guarded fake Notion; all upstreams offline');
+    server.setOfflineVisibility(true);
+    const lookup = () => server.request('/api/parent/lookup?name=' + encodeURIComponent('가짜통합학생'), { headers: { cookie } });
+    const published = await lookup(); assert.equal(published.status, 200);
+    const body = await published.json(); assert.equal(body.totalFeedbacks, 1);
+    assert.equal(body.feedbacks[0].contentLearned, '가짜 공개 수업');
+    assert(!/TEST_INTERNAL_ONLY|내부 메모/.test(JSON.stringify(body)));
+    server.setOfflineVisibility(false);
+    const withdrawn = await lookup(); assert.equal(withdrawn.status, 200);
+    assert.equal((await withdrawn.json()).totalFeedbacks, 0);
+    console.log('PASS: real local HTTP login -> private 0 -> public 1 without internal memo -> withdrawn 0; all upstreams offline');
 } finally { await server.stop(); }

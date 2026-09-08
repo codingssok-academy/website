@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, cpSync, symlinkSync, unlinkSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, cpSync, symlinkSync, unlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runParentIntegration, TEST_ORIGIN } from './lib/fresh-parent-integration.mjs';
+import { waitForFakeVisibility } from './lib/fresh-notion-visibility-wait.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export async function startServer(keys, offline = false) {
@@ -28,6 +29,7 @@ export async function startServer(keys, offline = false) {
         NEXT_DIST_DIR: '.next', FRESH_PARENT_INTEGRATION: 'private-only',
         FRESH_NOTION_COUNTER: counter, FRESH_LAB_RUN: nonce,
         FRESH_PARENT_OFFLINE: offline ? '1' : '0',
+        FRESH_OFFLINE_VISIBILITY_FILE: offline ? resolve(counterDir, 'visibility.txt') : '',
         NEXT_PUBLIC_SUPABASE_URL: TEST_ORIGIN,
         NEXT_PUBLIC_SUPABASE_ANON_KEY: 'unused-local-parent-integration-placeholder',
         SUPABASE_SERVICE_ROLE_KEY: keys.databaseKey, SUPABASE_ACCESS_CODE_MODE: 'hashed',
@@ -66,7 +68,9 @@ export async function startServer(keys, offline = false) {
             if (spawnError || child.exitCode !== null) throw new Error('Server failed');
             try {
                 const response = await request('/api/parent/lookup?name=' + encodeURIComponent('가짜통합학생'));
-                if (response.status === 403) return { request, stop, notionCalls: () => existsSync(counter) ? readFileSync(counter, 'utf8').trim().split('\n').length : 0 };
+                if (response.status === 403) return { request, stop,
+                    ...(offline ? { setOfflineVisibility: visible => writeFileSync(resolve(counterDir, 'visibility.txt'), visible ? 'public' : 'private') } : {}),
+                    notionCalls: () => existsSync(counter) ? readFileSync(counter, 'utf8').trim().split('\n').length : 0 };
             } catch { /* Wait for compilation, never retry a database mutation. */ }
             await new Promise(done => setTimeout(done, 500));
         }
@@ -78,10 +82,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 let input = '';
 let keys;
 try {
-    if (process.argv.length !== 3 || process.argv[2] !== '--fake-private-integration') throw new Error();
+    if (process.argv.length !== 3 || !['--fake-private-integration', '--fake-public-integration'].includes(process.argv[2])) throw new Error();
     for await (const chunk of process.stdin) { input += chunk; if (input.length > 2048) throw new Error(); }
     keys = JSON.parse(input);
-    const result = await runParentIntegration(keys, { startServer });
+    const result = await runParentIntegration(keys, { startServer,
+        ...(process.argv[2] === '--fake-public-integration' ? { setVisibility: visible => waitForFakeVisibility(keys.notionKey, visible) } : {}) });
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
 } catch {

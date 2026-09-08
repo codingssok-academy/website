@@ -1,10 +1,11 @@
 # Explicit clipboard capture; key contents never appear in prompts or arguments.
-param([switch]$FakePrivateIntegration)
+param([switch]$FakePrivateIntegration, [switch]$FakePublicIntegration)
 $ErrorActionPreference = 'Stop'
 $taskDbKey = $null
 $taskNotionKey = $null
 $taskPayload = $null
 try {
+    if ($FakePrivateIntegration -and $FakePublicIntegration) { throw 'Choose one mode' }
     $taskAction = Read-Host 'Copy the fresh-test Secret key on this PC, then type database (or cancel)'
     if ($taskAction -ne 'database') { throw 'Cancelled' }
     $taskDbKey = Get-Clipboard -Raw
@@ -18,7 +19,9 @@ try {
     if ((Get-Clipboard -Raw) -eq $taskNotionKey) { Set-Clipboard -Value '' }
     $taskNotionKey = $taskNotionKey.Trim()
     $taskPayload = @{ databaseKey = $taskDbKey; notionKey = $taskNotionKey } | ConvertTo-Json -Compress
-    if ($FakePrivateIntegration) {
+    if ($FakePublicIntegration) {
+        $taskPayload | node (Join-Path $PSScriptRoot 'fresh-parent-integration.mjs') --fake-public-integration
+    } elseif ($FakePrivateIntegration) {
         $taskPayload | node (Join-Path $PSScriptRoot 'fresh-parent-integration.mjs') --fake-private-integration
     } else {
         $taskPayload | node (Join-Path $PSScriptRoot 'fresh-parent-connection-session.mjs') --read-only

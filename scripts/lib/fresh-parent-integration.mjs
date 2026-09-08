@@ -7,7 +7,7 @@ export const TEST_STUDENT = '11111111-1111-4111-8111-111111111111';
 export const TEST_NAME = '가짜통합학생';
 
 // All writes belong to one disposable run. The Notion reader remains read-only.
-export async function runParentIntegration(keys, { fetcher = fetch, startServer, preflight = runConnectionSession } = {}) {
+export async function runParentIntegration(keys, { fetcher = fetch, startServer, preflight = runConnectionSession, setVisibility } = {}) {
     const run = randomUUID();
     const email = `integration_${run}@codingssok.local`;
     const pin = String(randomInt(10000, 99999));
@@ -19,6 +19,9 @@ export async function runParentIntegration(keys, { fetcher = fetch, startServer,
     let cleanup = 'not-needed';
     let passed = false;
     let requests = 0;
+    let restoreNeeded = false;
+    let visibilityRestored = true;
+    let publicVerified = false;
     async function db(path, method = 'GET', body) {
         assert(path.startsWith('/auth/v1/admin/users') || path.startsWith('/rest/v1/'));
         assert(++requests <= 40);
@@ -75,10 +78,46 @@ export async function runParentIntegration(keys, { fetcher = fetch, startServer,
         assert.equal((await server.request('/api/parent/lookup?name=' + encodeURIComponent('다른가짜학생'), { headers: { cookie } })).status, 403);
         stage = 'tampered-cookie';
         assert.equal((await server.request(lookup, { headers: { cookie: cookie + 'tampered' } })).status, 403);
+        if (setVisibility) {
+            stage = 'publish-fake-page';
+            restoreNeeded = true;
+            visibilityRestored = false;
+            await setVisibility(true);
+            stage = 'public-feedback';
+            const published = await server.request(lookup, { headers: { cookie } });
+            assert.equal(published.status, 200);
+            assert.equal(published.headers.get('cache-control'), 'no-store');
+            const body = await published.json();
+            assert.equal(body.totalFeedbacks, 1);
+            assert.equal(body.feedbacks.length, 1);
+            const item = body.feedbacks[0];
+            assert.equal(item.id.replaceAll('-', ''), '3d49bd0e91c9816199f7ccf8656477a2');
+            assert.equal(item.contentLearned, '반복문으로 같은 동작을 세 번 실행하는 방법을 연습했습니다. 시험용 예시입니다.');
+            assert.equal(item.homework, '반복 횟수를 바꾸고 결과가 어떻게 달라지는지 확인해 봅니다.');
+            assert.equal(item.attitude, '예시 속 가짜학생은 오류 메시지를 읽고 다시 시도했습니다.');
+            assert.equal(item.understanding, '반복 횟수와 실행 결과의 관계를 설명하는 연습을 했습니다.');
+            assert.equal(item.notes, '이 문서는 연결 검증용 예시이며 실제 수업 평가가 아닙니다.');
+            assert(!/TEST_INTERNAL_ONLY|내부 메모/.test(JSON.stringify(body)));
+            stage = 'public-other-student';
+            assert.equal((await server.request('/api/parent/lookup?name=' + encodeURIComponent('다른가짜학생'), { headers: { cookie } })).status, 403);
+            stage = 'withdraw-fake-page';
+            await setVisibility(false);
+            visibilityRestored = true;
+            restoreNeeded = false;
+            const withdrawn = await server.request(lookup, { headers: { cookie } });
+            assert.equal(withdrawn.status, 200);
+            assert.equal(withdrawn.headers.get('cache-control'), 'no-store');
+            assert.equal((await withdrawn.json()).totalFeedbacks, 0);
+            publicVerified = true;
+        }
         passed = true;
     } catch {
         passed = false;
     } finally {
+        if (restoreNeeded) {
+            try { await setVisibility(false); visibilityRestored = true; }
+            catch { passed = false; visibilityRestored = false; }
+        }
         try { await server?.stop(); } catch { passed = false; stage = 'server-stop'; }
         if (attempted) {
             cleanup = 'failed';
@@ -101,5 +140,6 @@ export async function runParentIntegration(keys, { fetcher = fetch, startServer,
     return { ok: passed && cleanup === 'passed', stage, cleanup, run,
         recoveryStudentId: cleanup === 'failed' ? TEST_STUDENT : null,
         recoveryAuthId: cleanup === 'failed' ? authId ?? null : null,
-        privateFeedbackOnly: true, publicFeedbackVerified: false, browserVerified: false };
+        privateFeedbackOnly: !setVisibility, publicFeedbackVerified: publicVerified && passed && cleanup === 'passed',
+        visibilityRestored, browserVerified: false };
 }
