@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
     emptyLessonProgress,
+    emptyLessonAnswer,
     lessonAnswerPath,
     lessonProgressPath,
     normalizeLessonAnswer,
@@ -15,7 +16,8 @@ export type PersistenceStatus = "idle" | "loading" | "saving" | "saved" | "local
 
 type StoredRow = { field_index?: number; answer_text?: string; updated_at?: string };
 
-const storageKey = (path: string) => `codingssok_lesson_state_${path}`;
+const storageKey = (path: string) => `codingssok_lesson_state_v2_${path}`;
+const scopeKey = (userId: string | undefined, path: string) => JSON.stringify([userId ?? "guest", path]);
 
 function readLocal<T>(path: string, normalize: (value: unknown) => T | null): T | null {
     try {
@@ -35,8 +37,8 @@ function writeLocal(path: string, value: unknown): boolean {
     }
 }
 
-async function readRemote<T>(path: string, normalize: (value: unknown) => T | null): Promise<T | null> {
-    const response = await fetch(`/api/answers?page_path=${encodeURIComponent(path)}`, { cache: "no-store" });
+async function readRemote<T>(path: string, userId: string, normalize: (value: unknown) => T | null): Promise<T | null> {
+    const response = await fetch(`/api/answers?page_path=${encodeURIComponent(path)}&expected_user_id=${encodeURIComponent(userId)}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`답안 조회 실패 (${response.status})`);
     const payload = await response.json() as { answers?: StoredRow[] };
     const row = payload.answers?.find((item) => item.field_index === 0);
@@ -49,12 +51,13 @@ async function readRemote<T>(path: string, normalize: (value: unknown) => T | nu
     return normalized;
 }
 
-async function writeRemote(path: string, value: unknown): Promise<void> {
+async function writeRemote(path: string, userId: string, value: unknown): Promise<void> {
     const response = await fetch("/api/answers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             page_path: path,
+            expected_user_id: userId,
             answers: [{ field_index: 0, answer_text: JSON.stringify(value) }],
         }),
     });
@@ -84,6 +87,7 @@ export function useLessonAnswerPersistence({
     );
     const [status, setStatus] = useState<PersistenceStatus>("idle");
     const [hydratedPath, setHydratedPath] = useState("");
+    const scope = scopeKey(userId, path);
     useEffect(() => {
         if (!path) return;
         let cancelled = false;
@@ -92,47 +96,49 @@ export function useLessonAnswerPersistence({
             await Promise.resolve();
             if (cancelled) return;
             setStatus("loading");
-            const local = readLocal(path, normalizeLessonAnswer);
+            const local = readLocal(scope, normalizeLessonAnswer);
             let chosen = local;
+            let remoteFailed = false;
 
             if (userId) {
                 try {
-                    const remote = await readRemote(path, normalizeLessonAnswer);
+                    const remote = await readRemote(path, userId, normalizeLessonAnswer);
                     if (remote && (!chosen || Date.parse(remote.updatedAt) >= Date.parse(chosen.updatedAt))) chosen = remote;
                 } catch {
-                    if (!cancelled) setStatus(local ? "local" : "error");
+                    remoteFailed = true;
                 }
             }
 
             if (cancelled) return;
-            if (chosen) onRestore(chosen);
-            setHydratedPath(path);
-            setStatus(userId ? "saved" : chosen ? "local" : "idle");
+            onRestore(chosen ?? emptyLessonAnswer());
+            setHydratedPath(scope);
+            setStatus(remoteFailed ? local ? "local" : "error" : userId ? "saved" : chosen ? "local" : "idle");
         };
 
         void hydrate();
         return () => { cancelled = true; };
-    }, [onRestore, path, userId]);
+    }, [onRestore, path, userId, scope]);
 
     useEffect(() => {
-        if (!path || hydratedPath !== path) return;
+        if (!path || hydratedPath !== scope) return;
+        let cancelled = false;
         const timer = setTimeout(async () => {
             const value: LessonAnswerSnapshot = { version: 1, ...answer, updatedAt: new Date().toISOString() };
-            const localSaved = writeLocal(path, value);
+            const localSaved = writeLocal(scope, value);
             setStatus("saving");
             if (!userId) {
                 setStatus(localSaved ? "local" : "error");
                 return;
             }
             try {
-                await writeRemote(path, value);
-                setStatus("saved");
+                await writeRemote(path, userId, value);
+                if (!cancelled) setStatus("saved");
             } catch {
-                setStatus(localSaved ? "local" : "error");
+                if (!cancelled) setStatus(localSaved ? "local" : "error");
             }
         }, 650);
-        return () => clearTimeout(timer);
-    }, [answer, hydratedPath, path, userId]);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [answer, hydratedPath, path, userId, scope]);
 
     return { status };
 }
@@ -155,6 +161,7 @@ export function useLessonSessionProgress({
     const [progress, setProgress] = useState<LessonSessionProgress>(emptyLessonProgress);
     const [status, setStatus] = useState<PersistenceStatus>("idle");
     const [hydratedPath, setHydratedPath] = useState("");
+    const scope = scopeKey(userId, path);
 
     useEffect(() => {
         if (!path) return;
@@ -164,45 +171,47 @@ export function useLessonSessionProgress({
             await Promise.resolve();
             if (cancelled) return;
             setStatus("loading");
-            const local = readLocal(path, normalizeLessonProgress);
+            const local = readLocal(scope, normalizeLessonProgress);
             let chosen = local;
+            let remoteFailed = false;
             if (userId) {
                 try {
-                    const remote = await readRemote(path, normalizeLessonProgress);
+                    const remote = await readRemote(path, userId, normalizeLessonProgress);
                     if (remote && (!chosen || Date.parse(remote.updatedAt) >= Date.parse(chosen.updatedAt))) chosen = remote;
                 } catch {
-                    if (!cancelled) setStatus(local ? "local" : "error");
+                    remoteFailed = true;
                 }
             }
             if (cancelled) return;
             setProgress(chosen ?? emptyLessonProgress());
-            setHydratedPath(path);
-            setStatus(userId ? "saved" : chosen ? "local" : "idle");
+            setHydratedPath(scope);
+            setStatus(remoteFailed ? local ? "local" : "error" : userId ? "saved" : chosen ? "local" : "idle");
         };
 
         void hydrate();
         return () => { cancelled = true; };
-    }, [path, userId]);
+    }, [path, userId, scope]);
 
     useEffect(() => {
-        if (!path || hydratedPath !== path) return;
+        if (!path || hydratedPath !== scope) return;
+        let cancelled = false;
         const timer = setTimeout(async () => {
             const value = { ...progress, updatedAt: new Date().toISOString() };
-            const localSaved = writeLocal(path, value);
+            const localSaved = writeLocal(scope, value);
             setStatus("saving");
             if (!userId) {
                 setStatus(localSaved ? "local" : "error");
                 return;
             }
             try {
-                await writeRemote(path, value);
-                setStatus("saved");
+                await writeRemote(path, userId, value);
+                if (!cancelled) setStatus("saved");
             } catch {
-                setStatus(localSaved ? "local" : "error");
+                if (!cancelled) setStatus(localSaved ? "local" : "error");
             }
         }, 650);
-        return () => clearTimeout(timer);
-    }, [hydratedPath, path, progress, userId]);
+        return () => { cancelled = true; clearTimeout(timer); };
+    }, [hydratedPath, path, progress, userId, scope]);
 
     const markPageVisited = useCallback((pageId: string) => {
         setProgress((current) => current.visitedPageIds.includes(pageId) ? current : {
@@ -239,9 +248,9 @@ export function useLessonSessionProgress({
     }, []);
 
     return {
-        progress,
+        progress: hydratedPath === scope ? progress : emptyLessonProgress(),
         status,
-        ready: Boolean(path) && hydratedPath === path,
+        ready: Boolean(path) && hydratedPath === scope,
         markPageVisited,
         markQuizCorrect,
         markProblemSuccessful,
