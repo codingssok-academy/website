@@ -95,6 +95,20 @@ try {
         assert.equal(pdf.status, 200, 'Student HTTP PDF read');
         assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), bytes);
         assert.equal(pdf.headers.get('cache-control'), 'private, no-store');
+        const messageOnly = new FormData();
+        messageOnly.set('course', course); messageOnly.set('unit', 'one'); messageOnly.set('message', 'Fake revised guidance without replacing PDF');
+        assert.equal((await request('', teacherCookie, { method: 'POST', body: messageOnly })).status, 200, 'Message-only save');
+        const updated = await request(query, studentCookie);
+        assert.equal(updated.status, 200);
+        const updatedBody = await updated.json();
+        assert.equal(updatedBody.material.message, 'Fake revised guidance without replacing PDF');
+        assert.equal(updatedBody.material.hasFile, true);
+        const retained = await ok(admin.from('unit_materials').select('storage_path').eq('course_id', course).single(), 'retained attachment check');
+        assert.equal(retained.storage_path, metadata.storage_path, 'Message-only save must retain attachment path');
+        const retainedPdf = await request(query + '&file=1', studentCookie);
+        assert.equal(retainedPdf.status, 200);
+        assert.deepEqual(Buffer.from(await retainedPdf.arrayBuffer()), bytes);
+        console.log('LIVE_MESSAGE_ONLY_PASS: revised guidance visible to student; existing PDF path and bytes preserved');
         assert.equal((await request(query + '&file=1', '')).status, 401);
         console.log('LIVE_HTTP_PASS: multipart upload, student upload denial, PDF byte equality, no-cookie denial');
     }
