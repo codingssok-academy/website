@@ -20,6 +20,23 @@ const fakeRow = {
 const response = (data: Record<string, unknown>) => ({ ok: true, json: async () => ({ success: true, secureMode: true, canMutate: true, ...data }) });
 
 describe("parent code display and copyable guide", () => {
+    it("loads the saved code after leaving and reopening the page without reissuing", async () => {
+        const fetch = vi.fn().mockResolvedValue(response({ rows: [{ ...fakeRow, code: "01234" }] }));
+        vi.stubGlobal("fetch", fetch);
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        const first = render(<ParentCodeAdminPage />);
+        await screen.findByText("01234");
+        first.unmount();
+        render(<ParentCodeAdminPage />);
+        await screen.findByText("01234");
+        fireEvent.click(screen.getByRole("button", { name: "가짜학생 안내문 복사" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("학부모 인증번호: 01234")));
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+        expect(screen.queryByLabelText("기존 학부모 인증번호")).toBeNull();
+    });
+
     it("copies the previous-version parent portal SMS template with actual login details", async () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal("navigator", { clipboard: { writeText } });
