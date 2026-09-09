@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 const root = process.cwd();
 const fixture = resolve(process.argv[2] || 'missing');
 assert(fixture.endsWith('fake-parent-feedback.pdf') && existsSync(fixture));
@@ -16,6 +17,11 @@ child.stderr.on('data', chunk => process.stderr.write(chunk));
 const base = 'http://127.0.0.1:3041/api/growth-v2/course-materials?course=fake&unit=one';
 const session = { access_token: 'fake-offline-token', refresh_token: 'fake-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user: { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' } };
 const cookie = 'sb-127-auth-token=base64-' + Buffer.from(JSON.stringify(session)).toString('base64url');
+let viewer;
+function stop() { viewer?.close(); child.kill(); }
+process.on('SIGINT', () => { stop(); process.exit(0); });
+process.on('SIGTERM', () => { stop(); process.exit(0); });
+process.on('exit', () => child.kill());
 try {
     for (let n = 0; ; n++) {
         try { await fetch(base); break; } catch { assert(n < 30 && child.exitCode === null, 'Server startup failed'); await new Promise(r => setTimeout(r, 500)); }
@@ -37,4 +43,25 @@ try {
     console.log('PASS: strict material security headers survive Next response handling');
     assert.equal((await fetch(base + '&file=1')).status, 401);
     console.log('PASS: removed session cookie blocks repeat PDF request; not a browser logout UI test');
-} finally { child.kill(); }
+    if (process.argv.includes('--browser')) {
+        viewer = createServer(async (req, res) => {
+            if (req.headers.host !== '127.0.0.1:3042' || req.method !== 'GET') { res.writeHead(403).end(); return; }
+            const url = new URL(req.url, 'http://127.0.0.1:3042');
+            if (url.pathname === '/pdf') {
+                const response = await fetch(base + '&file=1', { headers: { cookie: req.headers.cookie || '' } });
+                console.log(`BROWSER_PDF_RESPONSE ${response.status}`);
+                res.writeHead(response.status, Object.fromEntries(response.headers));
+                res.end(Buffer.from(await response.arrayBuffer())); return;
+            }
+            if (!['/', '/start', '/logout'].includes(url.pathname)) { res.writeHead(404).end(); return; }
+            const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
+            if (url.pathname === '/start') headers['Set-Cookie'] = `${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=600`;
+            if (url.pathname === '/logout') headers['Set-Cookie'] = 'sb-127-auth-token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0';
+            res.writeHead(200, headers);
+            res.end('<!doctype html><html lang="ko"><meta charset="utf-8"><title>가짜 자료 브라우저 검사</title><h1>가짜 자료 브라우저 검사</h1><p>운영 화면 아님 · 실제 개인정보 없음 · 쿠키 제거 시험</p><a href="/start">시험 세션 시작</a> | <a href="/logout">시험 세션 종료</a> | <a href="/pdf">PDF 직접 열기</a><iframe title="가짜 PDF" src="/pdf" style="width:95%;height:650px"></iframe></html>');
+        });
+        await new Promise(r => viewer.listen(3042, '127.0.0.1', r));
+        console.log('BROWSER_READY http://127.0.0.1:3042/start — test cookie controls, not application logout UI');
+        await new Promise(() => {});
+    }
+} finally { stop(); }
