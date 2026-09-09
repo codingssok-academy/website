@@ -2,12 +2,13 @@
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import ParentBottomNav from "./ParentBottomNav";
 import ParentNameGate from "./ParentNameGate";
+import ParentLogoutButton from "./ParentLogoutButton";
 import { installGlobalErrorHandler } from "@/lib/error-reporter";
 import {
     clearParentClientAuth,
@@ -23,6 +24,8 @@ export default function ParentShell({ children }: { children: React.ReactNode })
 
     const [studentName, setStudentName] = useState<string | null>(null);
     const [booting, setBooting] = useState(true);
+    const [loggingOut, setLoggingOut] = useState(false);
+    const sessionGeneration = useRef(0);
     const pathname = usePathname();
 
     useEffect(() => {
@@ -56,9 +59,11 @@ export default function ParentShell({ children }: { children: React.ReactNode })
 
     const validateSession = useCallback(async (name: string | null) => {
         if (!name) return;
+        const generation = sessionGeneration.current;
         try {
             const res = await fetch(`/api/parent/session?name=${encodeURIComponent(name)}`, { cache: "no-store" });
             const data = await res.json().catch(() => ({}));
+            if (generation !== sessionGeneration.current) return;
             if (!res.ok || !data.success) {
                 clearParentClientAuth();
                 setStudentName(null);
@@ -82,7 +87,7 @@ export default function ParentShell({ children }: { children: React.ReactNode })
     }, []);
 
     useEffect(() => {
-        if (!studentName) return;
+        if (!studentName || loggingOut) return;
 
         void validateSession(studentName);
         const interval = window.setInterval(() => {
@@ -100,7 +105,7 @@ export default function ParentShell({ children }: { children: React.ReactNode })
             window.removeEventListener("focus", handleFocus);
             document.removeEventListener("visibilitychange", handleVisibility);
         };
-    }, [studentName, validateSession]);
+    }, [studentName, validateSession, loggingOut]);
 
     if (booting) {
         return (
@@ -137,14 +142,19 @@ export default function ParentShell({ children }: { children: React.ReactNode })
                         style={{ objectFit: "contain" }}
                         priority
                     />
-                    <div className="flex items-center gap-1.5 bg-gray-100 rounded-full py-1.5 px-3">
-                        <span className="text-[13px] font-semibold text-gray-700">{studentName}</span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-[13px] font-semibold text-gray-700">{loggingOut ? "" : studentName}</span>
+                        <ParentLogoutButton onStart={() => { sessionGeneration.current += 1; setLoggingOut(true); }} onComplete={() => {
+                            clearParentClientAuth();
+                            setStudentName(null);
+                            setLoggingOut(false);
+                        }} />
                     </div>
                 </div>
             </header>
 
             <main className="flex-1 overflow-y-auto [padding-bottom:calc(64px+env(safe-area-inset-bottom,0px))] md:pb-24">
-                <AnimatePresence mode="wait">
+                {loggingOut ? <p role="status" className="p-5">로그아웃을 확인하고 있습니다. 완료 전에는 기기를 다른 사람에게 넘기지 마세요.</p> : <AnimatePresence mode="wait">
                     <motion.div
                         key={pathname}
                         initial={{ opacity: 0, y: 8 }}
@@ -154,10 +164,10 @@ export default function ParentShell({ children }: { children: React.ReactNode })
                     >
                         {children}
                     </motion.div>
-                </AnimatePresence>
+                </AnimatePresence>}
             </main>
 
-            <ParentBottomNav />
+            {!loggingOut && <ParentBottomNav />}
         </div>
     );
 }

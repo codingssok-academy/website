@@ -29,7 +29,7 @@ vi.mock("@/lib/notion-feedback", async (importOriginal) => {
     };
 });
 
-import { POST } from "./route";
+import { DELETE, POST } from "./route";
 
 function request(body: unknown) {
     return new NextRequest("https://www.codingssok.com/api/parent/session", {
@@ -40,6 +40,14 @@ function request(body: unknown) {
 }
 
 describe("parent session route in fresh database mode", () => {
+    it("expires the HttpOnly parent cookie without database access", async () => {
+        const response = await DELETE();
+        expect(response.status).toBe(200);
+        expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+        expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+        expect(response.headers.get("cache-control")).toContain("no-store");
+        expect(mocks.createAdminClient).not.toHaveBeenCalled();
+    });
     beforeEach(() => {
         vi.clearAllMocks();
         vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");

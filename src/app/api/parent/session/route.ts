@@ -27,6 +27,12 @@ const NO_STORE_HEADERS = {
     "Cache-Control": "no-store, no-cache, must-revalidate",
 };
 
+export async function DELETE() {
+    const response = NextResponse.json({ success: true }, { headers: NO_STORE_HEADERS });
+    clearParentSessionCookie(response);
+    return response;
+}
+
 type ProfileRow = {
     id: string;
     name: string | null;
