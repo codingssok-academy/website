@@ -16,7 +16,7 @@ export async function GET() {
     if (!auth.ok) return auth.response;
 
     const admin = createAdminClient();
-    if (!admin) return NextResponse.json({ requests: [], pendingCount: 0 });
+    if (!admin) return NextResponse.json({ error: "서버 설정을 확인해주세요." }, { status: 503 });
 
     // 대기 중인 프로필 (email 컬럼은 profiles에 없을 수 있음 — auth.users에서 별도)
     const { data, error } = await admin
@@ -30,7 +30,7 @@ export async function GET() {
         // 디버그: 담당자이 진단할 수 있게 에러 메시지 노출 (profiles 컬럼/RLS 이슈 추적)
         if (process.env.NODE_ENV === "development") console.error("[signup-requests GET]", error);
         return NextResponse.json(
-            { error: "조회 실패", detail: error.message, code: error.code, hint: error.hint },
+            { error: "가입 요청을 불러오지 못했습니다. 다시 시도해주세요." },
             { status: 500 }
         );
     }
@@ -84,10 +84,11 @@ export async function POST(req: NextRequest) {
     if (!admin) return NextResponse.json({ error: "서버 설정 오류" }, { status: 500 });
 
     try {
-        if (action === "approve") {
-            await admin.rpc("approve_student", { p_user_id: userId, p_approver_note: null });
-        } else {
-            await admin.rpc("reject_student", { p_user_id: userId });
+        const { error } = action === "approve"
+            ? await admin.rpc("approve_student", { p_user_id: userId, p_approver_note: null })
+            : await admin.rpc("reject_student", { p_user_id: userId });
+        if (error) {
+            return NextResponse.json({ error: "처리하지 못했습니다. 가입 상태를 확인한 뒤 다시 시도해주세요." }, { status: 500 });
         }
     } catch (err) {
         if (process.env.NODE_ENV === "development") console.error("[signup-requests POST]", err);

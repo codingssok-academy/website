@@ -1,0 +1,50 @@
+import { NextRequest, NextResponse } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ admin: vi.fn(), teacher: vi.fn(), rpc: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.admin }));
+vi.mock("@/lib/auth-teacher", () => ({ requireTeacher: mocks.teacher }));
+import { GET, POST } from "./route";
+
+function request(action: string) {
+    return new NextRequest("http://localhost/api/teacher/signup-requests", {
+        method: "POST",
+        body: JSON.stringify({ userId: "11111111-1111-4111-8111-111111111111", action }),
+    });
+}
+
+describe("signup approval error handling", () => {
+    beforeEach(() => {
+        vi.resetAllMocks();
+        mocks.teacher.mockResolvedValue({ ok: true, userId: "fake-teacher", role: "teacher" });
+        mocks.admin.mockReturnValue({ rpc: mocks.rpc });
+    });
+    it.each(["approve", "reject"])("does not report success on %s database failure", async (action) => {
+        mocks.rpc.mockResolvedValue({ error: { message: "private database detail", code: "42883" } });
+        const response = await POST(request(action));
+        expect(response.status).toBe(500);
+        const body = await response.json();
+        expect(body.success).toBeUndefined();
+        expect(JSON.stringify(body)).not.toContain("private database detail");
+    });
+    it.each(["approve", "reject"])("reports success only when %s succeeds", async (action) => {
+        mocks.rpc.mockResolvedValue({ error: null });
+        const response = await POST(request(action));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ success: true, action });
+        expect(mocks.rpc).toHaveBeenCalledWith(`${action}_student`, expect.objectContaining({ p_user_id: "11111111-1111-4111-8111-111111111111" }));
+    });
+    it("does not disguise missing configuration as an empty queue", async () => {
+        mocks.admin.mockReturnValue(null);
+        expect((await GET()).status).toBe(503);
+    });
+    it("blocks unauthenticated writes before database access", async () => {
+        mocks.teacher.mockResolvedValue({ ok: false, response: NextResponse.json({ error: "login" }, { status: 401 }) });
+        expect((await POST(request("approve"))).status).toBe(401);
+        expect(mocks.admin).not.toHaveBeenCalled();
+    });
+    it("rejects an invalid action before database access", async () => {
+        expect((await POST(request("delete"))).status).toBe(400);
+        expect(mocks.admin).not.toHaveBeenCalled();
+    });
+});
