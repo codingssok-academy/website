@@ -1,5 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { GAMIFICATION_CACHE_CHANGED, hasGamificationOwner, readOwnedGamificationCache, writeOwnedGamificationCache } from "@/lib/gamification-sync";
 
 /* ═══════════════════════════════════════
    배지 & 업적 시스템
@@ -65,66 +67,84 @@ export { RARITY_COLORS };
 
 const STORAGE_KEY = "codingssok_badges";
 
-function loadBadges(): string[] {
-    if (typeof window === "undefined") return [];
+function loadBadges(owner: string | null): string[] {
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        return raw ? JSON.parse(raw) : [];
+        const raw = readOwnedGamificationCache(owner, STORAGE_KEY);
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
     } catch { return []; }
 }
 
 export function useBadges() {
-    const [unlockedIds, setUnlockedIds] = useState<string[]>(() => loadBadges());
-    const [newBadge, setNewBadge] = useState<Badge | null>(null);
+    const { user, loading } = useAuth();
+    const owner = !loading && user ? user.id : null;
+    const [snapshot, setSnapshot] = useState(() => ({ owner, ids: loadBadges(owner) }));
+    const [notification, setNotification] = useState<{ owner: string | null; badge: Badge | null }>({ owner, badge: null });
+    const ready = hasGamificationOwner(owner);
+    const unlockedIds = ready && snapshot.owner === owner ? snapshot.ids : loadBadges(owner);
+    const newBadge = ready && notification.owner === owner ? notification.badge : null;
+    const setNewBadge = useCallback((badge: Badge | null) => setNotification({ owner, badge }), [owner]);
 
     useEffect(() => {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(unlockedIds)); } catch { }
-    }, [unlockedIds]);
+        const reload = () => setSnapshot({ owner, ids: loadBadges(owner) });
+        window.addEventListener(GAMIFICATION_CACHE_CHANGED, reload);
+        window.addEventListener("storage", reload);
+        return () => {
+            window.removeEventListener(GAMIFICATION_CACHE_CHANGED, reload);
+            window.removeEventListener("storage", reload);
+        };
+    }, [owner]);
+    useEffect(() => {
+        if (snapshot.owner === owner) writeOwnedGamificationCache(owner, STORAGE_KEY, JSON.stringify(snapshot.ids));
+    }, [owner, snapshot]);
 
     const unlock = useCallback((badgeId: string) => {
-        setUnlockedIds(prev => {
-            if (prev.includes(badgeId)) return prev;
+        if (!hasGamificationOwner(owner)) return;
+        setSnapshot(current => {
+            const previous = current.owner === owner ? current.ids : loadBadges(owner);
+            if (previous.includes(badgeId)) return current;
             const badge = BADGE_CATALOG.find(b => b.id === badgeId);
             if (badge) {
                 setNewBadge({ ...badge, unlockedAt: Date.now() });
                 // Auto-clear notification after 4s
                 setTimeout(() => setNewBadge(null), 4000);
             }
-            return [...prev, badgeId];
+            return { owner, ids: [...previous, badgeId] };
         });
-    }, []);
+    }, [owner, setNewBadge]);
 
     // Auto-check time-based badges
     useEffect(() => {
+        if (!ready) return;
         const hour = new Date().getHours();
         if (hour < 7) unlock("early_bird");
         if (hour >= 0 && hour < 5) unlock("night_owl");
         const now = new Date();
         if (now.getMonth() === 11 && now.getDate() === 25) unlock("xmas");
-    }, [unlock]);
+    }, [unlock, ready]);
 
     // Auto-check stat-based badges (localStorage)
     useEffect(() => {
-        if (typeof window === "undefined") return;
+        if (typeof window === "undefined" || !ready) return;
         try {
             // 코드 실행 횟수
-            const codeRuns = parseInt(localStorage.getItem("codingssok_code_runs") || "0", 10);
+            const codeRuns = parseInt(readOwnedGamificationCache(owner, "codingssok_code_runs") || "0", 10);
             if (codeRuns >= 1) unlock("coder");
             if (codeRuns >= 1) unlock("first-run");
             if (codeRuns >= 100) unlock("run-100");
 
             // 스트릭
-            const streakRaw = localStorage.getItem("codingssok_streak");
+            const streakRaw = readOwnedGamificationCache(owner, "codingssok_streak");
             if (streakRaw) {
                 const streakData = JSON.parse(streakRaw);
-                const streak = streakData.current || 0;
+                const streak = streakData.currentStreak || 0;
                 if (streak >= 3) unlock("streak-3");
                 if (streak >= 7) unlock("streak-7");
                 if (streak >= 30) unlock("streak-30");
             }
 
             // 총 XP
-            const progressRaw = localStorage.getItem("codingssok_user_progress");
+            const progressRaw = readOwnedGamificationCache(owner, `codingssok_progress:${owner}`);
             if (progressRaw) {
                 const prog = JSON.parse(progressRaw);
                 const xp = prog.xp || 0;
@@ -136,12 +156,12 @@ export function useBadges() {
             }
 
             // 문제 풀이 수
-            const totalProblems = parseInt(localStorage.getItem("codingssok_total_problems") || "0", 10);
+            const totalProblems = progressRaw ? Number(JSON.parse(progressRaw).totalProblems) || 0 : 0;
             if (totalProblems >= 10) unlock("solve-10");
             if (totalProblems >= 50) unlock("solve-50");
             if (totalProblems >= 100) unlock("solve-100");
         } catch { /* silent */ }
-    }, [unlock]);
+    }, [unlock, owner, ready]);
 
     // reward-engine 에서 발행하는 badge-unlocked 이벤트 감지
     useEffect(() => {

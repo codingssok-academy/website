@@ -27,6 +27,8 @@ import { useRouter } from "next/navigation";
 import { COURSES } from "@/data/courses";
 import StudentSwRegister from "./StudentSwRegister";
 import MobileAppLayout from "./MobileAppLayout";
+import { LearningDataNotice, LoginLearningPointsNotice } from "@/features/growth-v2/student/LearningDataNotice";
+import { useLoginLearningPoints } from "@/features/growth-v2/student/useLoginLearningPoints";
 
 /* ── Quick Search Component ── */
 function QuickSearch({ scrolled }: { scrolled: boolean }) {
@@ -222,7 +224,7 @@ function useLiveSession() {
 }
 
 /* ── Left Sidebar ── */
-function LeftSidebar({ progress, addXP, hasLive }: { progress: import("@/hooks/useUserProgress").UserProgress; addXP: (n: number) => void; hasLive: boolean }) {
+function LeftSidebar({ progress, addXP, hasLive, progressReady }: { progress: import("@/hooks/useUserProgress").UserProgress; addXP: (n: number) => void; hasLive: boolean; progressReady: boolean }) {
     const pathname = usePathname();
     const { user, signOut } = useAuth();
     const isActive = (href: string) => href === "/dashboard/learning" ? pathname === href : pathname.startsWith(href);
@@ -344,7 +346,7 @@ function LeftSidebar({ progress, addXP, hasLive }: { progress: import("@/hooks/u
                     <>
                         {/* 게이미피케이션 */}
                         <div style={{ marginTop: 24, padding: "0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
-                            <GamificationBar progress={progress} compact />
+                            {progressReady ? <GamificationBar progress={progress} compact /> : <p style={{ color: "#64748b", fontSize: 12 }}>학습 XP 확인 필요</p>}
                             <DailyMissions onClaimXP={(amt, missionId) => {
                                 addXP(amt);
                                 if (user?.id) recordMissionClaim(user.id, missionId, amt);
@@ -560,7 +562,7 @@ function HomeworkDot({ count }: { count: number }) {
     );
 }
 
-function Navbar({ onMenuOpen, xp, level, tier }: { onMenuOpen: () => void; xp: number; level: number; tier: string }) {
+function Navbar({ onMenuOpen, xp, level, tier, progressReady }: { onMenuOpen: () => void; xp: number; level: number; tier: string; progressReady: boolean }) {
     const { user, signOut } = useAuth();
     const [scrolled, setScrolled] = useState(false);
     const activeEffect = useProfileEffect();
@@ -623,7 +625,7 @@ function Navbar({ onMenuOpen, xp, level, tier }: { onMenuOpen: () => void; xp: n
                         {!isAdmin && <QuickSearch scrolled={scrolled} />}
 
                         {/* XP Chip */}
-                        {!isAdmin && <XpChip xp={xp} level={level} />}
+                        {!isAdmin && (progressReady ? <XpChip xp={xp} level={level} /> : <span style={{ fontSize: 12, color: "#64748b" }}>학습 XP 확인 필요</span>)}
 
                         {/* C-Studio Button */}
                         {!isAdmin && <motion.a
@@ -849,41 +851,6 @@ function MobileDrawer({ isOpen, onClose, hasLive }: { isOpen: boolean; onClose: 
     );
 }
 
-/* ── Auto Attendance Check ── */
-// xp-client.checkAttendance 호출 + streak checkIn 통합
-// localStorage로 하루 1회 보장 (서버 중복 방지 보조)
-function useAttendanceCheck(userId: string | undefined) {
-    const markedRef = useRef(false);
-    useEffect(() => {
-        if (!userId || markedRef.current) return;
-
-        const today = new Date().toISOString().split("T")[0];
-        const lsKey = `codingssok_attendance_${userId}`;
-        if (typeof window !== "undefined" && localStorage.getItem(lsKey) === today) return;
-
-        markedRef.current = true;
-        (async () => {
-            try {
-                const { checkAttendance } = await import("@/lib/xp-client");
-                const result = await checkAttendance(userId);
-                if (!result?.alreadyChecked) {
-                    // streak checkIn (localStorage 기반)
-                    const { default: lsCheckIn } = await import("@/lib/streak-checkin");
-                    lsCheckIn();
-                    if (typeof window !== "undefined") {
-                        localStorage.setItem(lsKey, today);
-                    }
-                } else {
-                    // 이미 체크됐어도 localStorage 동기화
-                    if (typeof window !== "undefined") {
-                        localStorage.setItem(lsKey, today);
-                    }
-                }
-            } catch { /* 출석 체크 실패 조용히 처리 */ }
-        })();
-    }, [userId]);
-}
-
 /* ── PWA / Mobile detection hook ── */
 function useMobilePwa(): boolean {
     const [isMobilePwa, setIsMobilePwa] = useState(false);
@@ -944,13 +911,13 @@ function LearningLayoutInner({ children }: { children: ReactNode }) {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [xpToasts, setXpToasts] = useState<{ id: number; amount: number }[]>([]);
     const pathname = usePathname();
-    const { progress, addXP } = useUserProgress();
+    const { progress, addXP, ...progressState } = useUserProgress();
     const { user } = useAuth();
     const hasLive = useLiveSession();
     const isMobilePwa = useMobilePwa();
     useStudyTimer();
     useGamificationSync(user?.id ?? null);
-    useAttendanceCheck(user?.id);
+    const loginPoints = useLoginLearningPoints(user?.id);
 
     useEffect(() => {
         const handler = (e: Event) => {
@@ -974,7 +941,6 @@ function LearningLayoutInner({ children }: { children: ReactNode }) {
     const isFullscreen = isMainDashboard || isCourseList || isCourseDetail || isLivePage;
 
     return (
-        <AuthProvider>
             <AuthGate>
                 {/* eslint-disable-next-line @next/next/no-page-custom-font */}
                 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" />
@@ -998,10 +964,16 @@ function LearningLayoutInner({ children }: { children: ReactNode }) {
 
                 {/* Mobile PWA shell — overrides desktop layout on small screens */}
                 {isMobilePwa ? (
-                    <MobileAppLayout>{children}</MobileAppLayout>
+                    <MobileAppLayout>
+                        <LoginLearningPointsNotice {...loginPoints} />
+                        {!isMainDashboard && <LearningDataNotice {...progressState} />}
+                        {children}
+                    </MobileAppLayout>
                 ) : isFullscreen ? (
                     /* 전체화면 모드 — 레이아웃 크롬 없음 */
                     <div style={{ position: "fixed", inset: 0, overflowX: "hidden", overflowY: "auto" }}>
+                        <LoginLearningPointsNotice {...loginPoints} />
+                        {!isMainDashboard && <LearningDataNotice {...progressState} />}
                         {children}
                     </div>
                 ) : (
@@ -1023,7 +995,7 @@ function LearningLayoutInner({ children }: { children: ReactNode }) {
                         }}>
 
 
-                            <Navbar onMenuOpen={() => setSidebarOpen(true)} xp={progress.xp} level={progress.level} tier={progress.tier} />
+                            <Navbar onMenuOpen={() => setSidebarOpen(true)} xp={progress.xp} level={progress.level} tier={progress.tier} progressReady={progressState.hasLoaded} />
                             <MobileDrawer isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} hasLive={hasLive} />
 
                             {/* Main Grid */}
@@ -1040,8 +1012,10 @@ function LearningLayoutInner({ children }: { children: ReactNode }) {
                                         .lg\\:col-span-10 { grid-column: span 10 / span 10; }
                                     }
                                 `}</style>
-                                <LeftSidebar progress={progress} addXP={addXP} hasLive={hasLive} />
+                                <LeftSidebar progress={progress} addXP={addXP} hasLive={hasLive} progressReady={progressState.hasLoaded} />
                                 <div className="lg:col-span-10">
+                                    <LearningDataNotice {...progressState} />
+                                    <LoginLearningPointsNotice {...loginPoints} />
                                     <PageTransition>
                                         {children}
                                     </PageTransition>
@@ -1051,7 +1025,6 @@ function LearningLayoutInner({ children }: { children: ReactNode }) {
                     </>
                 )}
             </AuthGate>
-        </AuthProvider>
     );
 }
 
@@ -1068,7 +1041,9 @@ export default function LearningLayout({ children }: { children: ReactNode }) {
                 <link rel="apple-touch-icon" href="/icon.png" />
             </head>}
             <StudentSwRegister />
-            <LearningLayoutInner>{children}</LearningLayoutInner>
+            <AuthProvider>
+                <LearningLayoutInner>{children}</LearningLayoutInner>
+            </AuthProvider>
         </>
     );
 }

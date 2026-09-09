@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { ParentStudentFile } from "@/lib/parent-dashboard";
 import { getStudentFilePreviewKind } from "@/lib/student-files";
+import { ParentLearningProgress } from "@/features/growth-v2/parent/ParentLearningProgress";
 import { useParentDashboard } from "../hooks/useParentDashboard";
 
 const ATTENDANCE_LABEL = {
@@ -58,7 +59,7 @@ function activityLabel(activity: {
 }
 
 export default function ParentDashboardPage() {
-    const { data, loading, name, refresh } = useParentDashboard();
+    const { data, loading, name, refresh, error } = useParentDashboard();
     const [refreshing, setRefreshing] = useState(false);
     const [previewFile, setPreviewFile] = useState<ParentStudentFile | null>(null);
 
@@ -78,6 +79,18 @@ export default function ParentDashboardPage() {
                 <div className="h-24 animate-pulse rounded-2xl bg-slate-200" />
                 <div className="mt-4 grid gap-3 lg:grid-cols-2">
                     {[0, 1, 2, 3].map(item => <div key={item} className="h-52 animate-pulse rounded-3xl bg-slate-200" />)}
+                </div>
+            </div>
+        );
+    }
+
+    if (error && !data?.found) {
+        return (
+            <div className="mx-auto max-w-[520px] px-4 py-10 text-center">
+                <div role="alert" className="rounded-3xl border border-amber-200 bg-white p-8 shadow-sm">
+                    <h1 className="text-lg font-black text-slate-900">학습 정보를 불러오지 못했습니다.</h1>
+                    <p className="mt-2 text-sm leading-6 text-slate-500">연결 상태를 확인한 뒤 다시 시도해주세요. 저장된 학습 기록이 없다는 뜻은 아닙니다.</p>
+                    <button type="button" onClick={() => void handleRefresh()} disabled={refreshing} className="mt-4 min-h-11 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white disabled:opacity-50">다시 시도</button>
                 </div>
             </div>
         );
@@ -137,6 +150,12 @@ export default function ParentDashboardPage() {
                 </button>
             </header>
 
+            {error && (
+                <p role="alert" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold leading-5 text-amber-800">
+                    최신 정보를 불러오지 못해 이전에 확인한 기록을 보여드립니다. 새로고침으로 다시 시도해주세요.
+                </p>
+            )}
+
             <section
                 className="grid grid-cols-3 gap-2.5 lg:grid-cols-[minmax(260px,1.35fr)_repeat(3,minmax(140px,0.65fr))] lg:gap-3"
                 aria-label="학습 요약"
@@ -158,12 +177,13 @@ export default function ParentDashboardPage() {
                         <span className="material-symbols-outlined shrink-0 text-3xl text-white/25">developer_board</span>
                     </div>
                 </div>
-                <SummaryStat icon="workspace_premium" value={`Lv.${student.level}`} label="학습 레벨" />
-                <SummaryStat icon="timer" value={`${activity.todayMinutes}분`} label="오늘 학습" />
-                <SummaryStat icon="task_alt" value={`${student.totalProblems}개`} label="푼 문제" />
+                <SummaryStat icon="workspace_premium" value={data.learningAccountLinked === false ? "미연결" : `Lv.${student.level}`} label="학습 레벨" />
+                <SummaryStat icon="timer" value={data.learningAccountLinked === false ? "미연결" : `${activity.todayMinutes}분`} label="오늘 학습" />
+                <SummaryStat icon="task_alt" value={data.learningAccountLinked === false ? "미연결" : `${student.totalProblems}개`} label="푼 문제" />
             </section>
 
             <div aria-label="학습 세부 현황" className="mt-3 grid gap-3 lg:grid-cols-2">
+                <ParentLearningProgress data={data} />
                 <DashboardSection icon="trending_up" title="Growth 2.0" subtitle="선생님이 완료하여 공개한 최신 성장 기록" tone="blue">
                     {currentGrowth ? (
                         <div className="grid gap-3 sm:grid-cols-2">

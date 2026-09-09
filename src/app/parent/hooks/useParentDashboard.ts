@@ -19,6 +19,15 @@ import {
 } from "@/lib/parent-client-auth";
 import type { ParentAttendance, ParentGrowthRecord, ParentStudentFile } from "@/lib/parent-dashboard";
 const CACHE_TTL = 5 * 60 * 1000; // 5분 — sessionStorage 캐시 (탭 닫으면 초기화)
+const LOAD_ERROR = "학습 정보를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.";
+
+export interface ParentCourseProgress {
+    courseId: string;
+    progress: number;
+    completedLessonsCount: number;
+    isCompleted: boolean;
+    updatedAt: string;
+}
 
 export interface DashboardData {
     found: boolean;
@@ -42,6 +51,10 @@ export interface DashboardData {
     activity: {
         todayMinutes: number;
         totalMinutes: number;
+        scope?: "last_30_days";
+        periodStart?: string;
+        periodEnd?: string;
+        timeZone?: "Asia/Seoul";
         recent: Array<{
             event_type?: string | null;
             course_title?: string | null;
@@ -58,12 +71,38 @@ export interface DashboardData {
     attendance: ParentAttendance | null;
     files: ParentStudentFile[];
     studyNotes: { count30d: number; latestAt: string | null };
+    courses?: ParentCourseProgress[];
+    learningAccountLinked?: boolean;
 }
 
 interface CacheEntry {
     data: DashboardData;
     ts: number;
     name: string;
+}
+
+function isDashboardData(value: unknown): value is DashboardData {
+    if (!value || typeof value !== "object") return false;
+    const candidate = value as Partial<DashboardData>;
+    if (typeof candidate.found !== "boolean") return false;
+    if (!candidate.found) return true;
+    if (candidate.learningAccountLinked !== undefined && typeof candidate.learningAccountLinked !== "boolean") return false;
+    if (candidate.courses !== undefined && (!Array.isArray(candidate.courses) || candidate.courses.some(course => (
+        !course || typeof course.courseId !== "string" || !course.courseId.trim()
+        || !Number.isFinite(course.progress) || course.progress < 0 || course.progress > 100
+        || !Number.isInteger(course.completedLessonsCount) || course.completedLessonsCount < 0
+        || typeof course.isCompleted !== "boolean" || typeof course.updatedAt !== "string"
+        || !Number.isFinite(Date.parse(course.updatedAt))
+    )))) return false;
+    return !!candidate.student
+        && typeof candidate.student.name === "string"
+        && !!candidate.xp
+        && Number.isFinite(candidate.xp.total)
+        && !!candidate.activity
+        && Number.isFinite(candidate.activity.todayMinutes)
+        && Number.isFinite(candidate.activity.totalMinutes)
+        && Array.isArray(candidate.activity.recent)
+        && Array.isArray(candidate.announcements);
 }
 
 function getCache(name: string): DashboardData | null {
@@ -73,6 +112,7 @@ function getCache(name: string): DashboardData | null {
         const entry: CacheEntry = JSON.parse(raw);
         if (entry.name !== name) return null;
         if (Date.now() - entry.ts > CACHE_TTL) return null;
+        if (!isDashboardData(entry.data)) return null;
         return entry.data;
     } catch { return null; }
 }
@@ -87,6 +127,7 @@ export function useParentDashboard() {
     const [data, setData] = useState<DashboardData | null>(null);
     const [loading, setLoading] = useState(true);
     const [name, setName] = useState("");
+    const [error, setError] = useState<string | null>(null);
     const mountedRef = useRef(true);
     const abortRef = useRef<AbortController | null>(null);
 
@@ -123,12 +164,14 @@ export function useParentDashboard() {
         abortRef.current = controller;
 
         if (!isBackground && mountedRef.current) setLoading(true);
+        if (mountedRef.current) setError(null);
 
         try {
             const res = await fetch(
                 `/api/parent/v2/dashboard?name=${encodeURIComponent(studentName)}`,
                 { signal: controller.signal, cache: "no-store" }
             );
+            if (controller.signal.aborted || !mountedRef.current) return;
             if (res.status === 401 || res.status === 403) {
                 clearParentClientAuth();
                 setData(null);
@@ -136,13 +179,16 @@ export function useParentDashboard() {
                 window.location.reload();
                 return;
             }
+            if (!res.ok) throw new Error(LOAD_ERROR);
             const json = await res.json();
             if (controller.signal.aborted || !mountedRef.current) return;
+            if (!isDashboardData(json)) throw new Error(LOAD_ERROR);
             setData(json);
             setCache(studentName, json);
         } catch (err: unknown) {
             // AbortError는 정상 — 무시
-            if ((err as { name?: string })?.name === "AbortError") return;
+            if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
+            if (mountedRef.current && abortRef.current === controller) setError(LOAD_ERROR);
             if (process.env.NODE_ENV === "development") {
                 console.warn("[useParentDashboard] fetch failed:", err);
             }
@@ -165,5 +211,5 @@ export function useParentDashboard() {
         if (name) await fetchDashboard(name, false);
     }, [name, fetchDashboard]);
 
-    return { data, loading, name, refresh };
+    return { data, loading, name, refresh, error };
 }

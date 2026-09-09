@@ -2,8 +2,7 @@
  * XP 클라이언트 함수 — 서버 API 경유
  * 클라이언트에서 직접 Supabase를 조작하지 않고 /api/xp 를 통해 서버에서 검증 후 처리
  */
-import { createClient } from '@/lib/supabase';
-import { XP_REWARDS, XP_PENALTIES } from './xp-engine';
+import { XP_PENALTIES } from './xp-engine';
 import { trackMission } from './mission-tracker';
 
 export interface XpResult {
@@ -33,6 +32,10 @@ export async function awardXP(
         if (!res.ok) return undefined;
 
         const data: XpResult = await res.json();
+        if (!data || !Number.isSafeInteger(data.xp) || data.xp < 0
+            || !Number.isSafeInteger(data.level) || data.level < 1
+            || !Number.isSafeInteger(data.delta) || data.delta < 0
+            || typeof data.levelUp !== 'boolean' || typeof data.duplicate !== 'boolean') return undefined;
 
         if (typeof window !== 'undefined' && (data.delta ?? 0) > 0 && !data.duplicate) {
             window.dispatchEvent(new CustomEvent('xp-earned', { detail: { amount: data.delta } }));
@@ -63,50 +66,15 @@ export async function deductXP(
     }
 }
 
-export async function checkAttendance(userId: string) {
-    const supabase = createClient();
-    const today = new Date().toISOString().split('T')[0];
-
-    const { data: existing } = await supabase
-        .from('attendance')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('check_date', today)
-        .single();
-
-    if (existing) return { alreadyChecked: true, xp: 0 };
-
-    await supabase.from('attendance').insert({
-        user_id: userId,
-        check_date: today,
-        xp_earned: XP_REWARDS.attendance,
-    });
-
-    const { data: progress } = await supabase
-        .from('user_progress')
-        .select('streak, best_streak, last_active_date')
-        .eq('user_id', userId)
-        .single();
-
-    if (progress) {
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-        const yesterdayStr = yesterday.toISOString().split('T')[0];
-        const isConsecutive = progress.last_active_date === yesterdayStr;
-        const newStreak = isConsecutive ? (progress.streak || 0) + 1 : 1;
-        const newBest = Math.max(newStreak, progress.best_streak || 0);
-
-        await supabase.from('user_progress').update({
-            streak: newStreak,
-            best_streak: newBest,
-            last_active_date: today,
-        }).eq('user_id', userId);
-    }
-
-    // item_id: 날짜 기반 — 하루 1회 dedup 보장
+export async function checkAttendance(_userId: string) {
+    void _userId; // Identity comes from the server session, not this compatibility argument.
+    // Login activity XP is separate from teacher-maintained monthly attendance.
+    // The API selects the authenticated student; never write protected tables here.
+    const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const result = await awardXP('attendance', `attendance:${today}`);
-    trackMission('login');
-    return { alreadyChecked: false, ...result };
+    if (!result) throw new Error('로그인 학습 포인트 저장을 확인하지 못했습니다.');
+    if (!result.duplicate) trackMission('login');
+    return { alreadyChecked: result.duplicate, ...result };
 }
 
 /** Reverse-lookup XP_PENALTIES key from amount */

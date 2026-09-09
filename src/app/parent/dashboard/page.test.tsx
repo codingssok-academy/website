@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { createParentDashboardFixture } from "@/features/growth-v2/__tests__/helpers/parent-dashboard-fixture";
 
 const mocks = vi.hoisted(() => ({
   useParentDashboard: vi.fn(),
@@ -12,6 +13,45 @@ vi.mock("@/app/parent/hooks/useParentDashboard", () => ({
 import ParentDashboardPage from "./page";
 
 describe("학부모 통합 현황판", () => {
+  it("자동 기록과 선생님 성장평가를 별도 영역에 표시한다", () => {
+    mocks.useParentDashboard.mockReturnValue({
+      loading: false, name: "가짜학생", refresh: vi.fn(), error: null,
+      data: createParentDashboardFixture({
+        courses: [{ courseId: "11", progress: 40, completedLessonsCount: 6, isCompleted: false, updatedAt: "2026-09-09" }],
+      }),
+    });
+    render(<ParentDashboardPage />);
+    expect(screen.getByRole("heading", { name: "자동 학습 현황" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Growth 2.0" })).toBeInTheDocument();
+    expect(screen.getByText("완료 단원 6개")).toBeInTheDocument();
+    expect(screen.getByText("선생님이 완료한 성장 기록이 아직 없습니다.")).toBeInTheDocument();
+  });
+
+  it("최초 요청 오류는 학생 없음 대신 재시도 화면으로 표시한다", () => {
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    mocks.useParentDashboard.mockReturnValue({ loading: false, name: "가짜학생", refresh, error: "가짜 오류", data: null });
+    render(<ParentDashboardPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("저장된 학습 기록이 없다는 뜻은 아닙니다.");
+    expect(screen.queryByText("자녀의 학습 정보를 찾지 못했습니다.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("새로고침 실패는 보존된 기록이 이전 정보임을 알린다", () => {
+    mocks.useParentDashboard.mockReturnValue({ loading: false, name: "가짜학생", refresh: vi.fn(), error: "가짜 오류", data: createParentDashboardFixture() });
+    render(<ParentDashboardPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("이전에 확인한 기록");
+    expect(screen.getByRole("heading", { name: "가짜학생 학생의 성장 현황" })).toBeInTheDocument();
+  });
+
+  it("학습 계정 미연결 상태에서는 요약을 0회 학습으로 표시하지 않는다", () => {
+    mocks.useParentDashboard.mockReturnValue({ loading: false, name: "가짜학생", refresh: vi.fn(), error: null, data: createParentDashboardFixture({ learningAccountLinked: false }) });
+    render(<ParentDashboardPage />);
+    expect(screen.getAllByText("미연결")).toHaveLength(3);
+    expect(screen.queryByText("0분")).not.toBeInTheDocument();
+    expect(screen.getByText(/학원에 계정 연결을 요청/)).toBeInTheDocument();
+  });
+
   it("가짜 자녀의 공개된 성장·출석·메시지를 모바일 현황에 표시한다", () => {
     mocks.useParentDashboard.mockReturnValue({
       loading: false,

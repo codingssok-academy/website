@@ -19,6 +19,7 @@ import { canParentSessionReadStudent } from "@/lib/parent-session-access";
 import { toParentAttendance, toParentGrowthRecord, toParentStudentFile } from "@/lib/parent-dashboard";
 import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
 import { readFreshParentAttendance, resolveFreshDashboardStudent } from "@/features/growth-v2/parent/fresh-dashboard";
+import { freshLearningPeriod, readFreshCourseSummaries, readFreshLearningActivities, readFreshXpHistory, seoulDate, summarizeFreshXp } from "@/features/growth-v2/parent/fresh-learning-summary";
 
 // jsdom 체인은 text-utils로 끊었음. lazy dynamic import는 매 요청마다 module load
 // 4-5초 비용 → static import 복귀. cold start 1-2초 + 그 후 호출 즉시.
@@ -250,9 +251,10 @@ export async function GET(req: NextRequest) {
         .neq("status", "deactivated")
         .limit(1);
     const fallbackStudent: any = matchingStudents?.[0] ?? null;
-    const userId = profile?.id || fallbackStudent?.auth_user_id || null;
+    const userId = freshMode ? freshStudent?.auth_user_id || null : profile?.id || fallbackStudent?.auth_user_id || null;
     const studentId = fallbackStudent?.id || null;
     const currentMonth = new Date(Date.now() + (9 * 60 * 60 * 1000)).toISOString().slice(0, 7);
+    const learningPeriod = freshLearningPeriod(Date.now());
 
     // 2. Parallel fetch — Supabase만 (노션은 별도 endpoint /api/parent/v2/notion-feedbacks로 분리)
     // 자현 '앱 출시 — 느려터지면 어쩌잔겨' 명시: 노션 fetch가 토큰 stale 시 매번 5초 timeout
@@ -268,10 +270,12 @@ export async function GET(req: NextRequest) {
         growthEntriesResult,
         attendanceResult,
         filesResult,
+        coursesResult,
     ] = await Promise.all([
         // XP history (last 30 days)
         userId
-            ? sb.from("xp_history")
+            ? freshMode ? readFreshXpHistory(sb, userId, learningPeriod)
+              : sb.from("xp_history")
                   .select("action_type, xp_amount, created_at")
                   .eq("user_id", userId)
                   .gte("created_at", new Date(Date.now() - 30 * 86400000).toISOString())
@@ -293,9 +297,7 @@ export async function GET(req: NextRequest) {
 
         // Activity log (학습 활동)
         freshMode
-            ? userId ? sb.from("student_activity_log")
-                  .select("event_type,course_title,unit_title,page_title,duration_seconds,created_at")
-                  .eq("user_id", userId).order("created_at", { ascending: false }).limit(30)
+            ? userId ? readFreshLearningActivities(sb, userId, learningPeriod)
                 : Promise.resolve({ data: [] })
             : sb.from("student_activity_log")
           .select("student_name, event_type, course_title, unit_title, page_title, duration_seconds, created_at")
@@ -381,10 +383,12 @@ export async function GET(req: NextRequest) {
                   .order("created_at", { ascending: false })
                   .limit(6)
             : Promise.resolve({ data: [] }),
+        // Only the signed child's account is used; names and raw lesson IDs are not returned.
+        freshMode && userId ? readFreshCourseSummaries(sb, userId) : Promise.resolve({ data: [] }),
     ]);
 
     if (freshMode && (profileError || [xpResult, progressResult, activityResult,
-        announcementResult, growthResult, growthEntriesResult, attendanceResult, filesResult]
+        announcementResult, growthResult, growthEntriesResult, attendanceResult, filesResult, coursesResult]
         .some(result => (result as { error?: unknown }).error))) {
         return NextResponse.json({ error: "학습 정보를 불러오지 못했습니다. 잠시 후 다시 확인해주세요." }, {
             status: 503, headers: { "Cache-Control": "no-store" },
@@ -393,14 +397,15 @@ export async function GET(req: NextRequest) {
 
     // XP 통계 계산
     const xpHistory = (xpResult as any)?.data || [];
+    const freshXpSummary = freshMode ? summarizeFreshXp(xpHistory, learningPeriod) : null;
     const totalXp = xpHistory.reduce((s: number, x: any) => s + (x.xp_amount || 0), 0);
-    const todayXp = xpHistory
+    const todayXp = freshXpSummary ? freshXpSummary.today : xpHistory
         .filter((x: any) => x.created_at?.startsWith(new Date().toISOString().slice(0, 10)))
         .reduce((s: number, x: any) => s + (x.xp_amount || 0), 0);
 
     // 주간 XP (7일)
-    const weeklyXp: { date: string; xp: number }[] = [];
-    for (let i = 6; i >= 0; i--) {
+    const weeklyXp: { date: string; xp: number }[] = freshXpSummary?.weekly ?? [];
+    for (let i = 6; !freshMode && i >= 0; i--) {
         const d = new Date(Date.now() - i * 86400000);
         const dateStr = d.toISOString().slice(0, 10);
         const dayXp = xpHistory
@@ -412,7 +417,8 @@ export async function GET(req: NextRequest) {
     // 학습 시간 통계
     const activities = activityResult?.data || [];
     const todayActivities = activities.filter((a: any) =>
-        a.created_at?.startsWith(new Date().toISOString().slice(0, 10))
+        freshMode ? seoulDate(a.created_at) === learningPeriod.periodEnd
+            : a.created_at?.startsWith(new Date().toISOString().slice(0, 10))
     );
     const todayStudyMinutes = Math.round(
         todayActivities.reduce((s: number, a: any) => s + (a.duration_seconds || 0), 0) / 60
@@ -435,6 +441,7 @@ export async function GET(req: NextRequest) {
 
     const responseObj = {
         found: !!profile || !!fallbackStudent,
+        ...(freshMode ? { learningAccountLinked: Boolean(userId), courses: coursesResult.data } : {}),
         student: profile ? {
             id: profile.id,
             name: profile.display_name,
@@ -476,6 +483,10 @@ export async function GET(req: NextRequest) {
             todayMinutes: todayStudyMinutes,
             totalMinutes: totalStudyMinutes,
             recent: activities.slice(0, 10),
+            ...(freshMode ? {
+                scope: learningPeriod.scope, periodStart: learningPeriod.periodStart,
+                periodEnd: learningPeriod.periodEnd, timeZone: learningPeriod.timeZone,
+            } : {}),
         },
         feedbacks: [] as any[],
         announcements: ((announcementResult as any)?.data || []).map((a: any) => ({

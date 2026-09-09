@@ -18,12 +18,16 @@ function makeBuilder(data: unknown, error: unknown = null) {
     const result: Result = { data, error };
     const builder = {
         select: vi.fn(), eq: vi.fn(), neq: vi.fn(), in: vi.fn(), gte: vi.fn(), lte: vi.fn(),
-        order: vi.fn(), limit: vi.fn(), single: vi.fn(), maybeSingle: vi.fn(),
+        order: vi.fn(), limit: vi.fn(), single: vi.fn(), maybeSingle: vi.fn(), lt: vi.fn(), range: vi.fn(), abortSignal: vi.fn(),
         then: (resolve: (value: Result) => unknown, reject: (reason: unknown) => unknown) =>
             Promise.resolve(result).then(resolve, reject),
     };
     for (const method of [builder.select, builder.eq, builder.neq, builder.in, builder.gte,
-        builder.lte, builder.order, builder.limit]) method.mockReturnValue(builder);
+        builder.lte, builder.order, builder.limit, builder.lt, builder.range, builder.abortSignal]) method.mockReturnValue(builder);
+    builder.range.mockImplementation((first: number, last: number) => {
+        result.data = Array.isArray(data) ? data.slice(first, last + 1) : data;
+        return builder;
+    });
     builder.single.mockResolvedValue(result);
     builder.maybeSingle.mockResolvedValue({ data: Array.isArray(data) ? data[0] ?? null : data, error });
     return builder;
@@ -41,7 +45,7 @@ function fixture(overrides: Record<string, unknown> = {}, errors: Record<string,
         students: [student],
         profiles: [{ id: "auth-1", display_name: "가짜학생", total_xp: 430, level: 3, role: "student" }],
         user_progress: { xp: 430, level: 3 },
-        xp_history: [{ xp_amount: 30, action_type: "lesson_view", created_at: "2026-09-04T00:00:00Z" }],
+        xp_history: [{ id: "fake-xp-1", user_id: "auth-1", xp_amount: 30, action_type: "lesson_view", created_at: "2026-09-04T00:00:00Z" }],
         student_growth_records: [growth, { ...growth, id: "growth-old", learned_concepts: "가짜 조건문" }],
         student_attendance_records: [{ id: "attendance-1", class_date: "2026-09-05", lesson_title: "가짜 보강", status: "makeup" }],
         ...overrides,
@@ -68,6 +72,7 @@ describe("fresh parent dashboard safety", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.resetModules();
+        vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-09T15:10:00Z"));
         vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://fresh-test.invalid");
         vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fake-unit-test-key");
         vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
@@ -75,7 +80,7 @@ describe("fresh parent dashboard safety", () => {
         mocks.rateLimit.mockResolvedValue({ success: true });
         mocks.createServerClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }) } });
     });
-    afterEach(() => vi.unstubAllEnvs());
+    afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
     it("loads the signed child's published growth, monthly attendance and lifetime XP", async () => {
         const { queries, from, rpc } = fixture();
@@ -89,6 +94,8 @@ describe("fresh parent dashboard safety", () => {
         expect(body.student.totalXp).toBe(430);
         expect(body.xp.total).toBe(430);
         expect(body.student.level).toBe(3);
+        expect(body.learningAccountLinked).toBe(true);
+        expect(body.courses).toEqual([]);
         expect(queries.get("students")?.[0].in).toHaveBeenCalledWith("id", ["student-1"]);
         expect(queries.get("profiles")?.[0].eq).toHaveBeenCalledWith("id", "auth-1");
         expect(queries.get("profiles")?.[0].select).not.toHaveBeenCalledWith(expect.stringContaining("avatar_url"));
@@ -154,8 +161,11 @@ describe("fresh parent dashboard safety", () => {
         expect(response.status).toBe(200);
         expect(body.student.level).toBe(1);
         expect(body.student.totalXp).toBe(0);
+        expect(body.learningAccountLinked).toBe(false);
+        expect(body.courses).toEqual([]);
         expect(from).not.toHaveBeenCalledWith("profiles");
         expect(from).not.toHaveBeenCalledWith("student_activity_log");
+        expect(from).not.toHaveBeenCalledWith("user_course_progress");
     });
 
     it("treats missing initial progress as zero rather than a query failure", async () => {
@@ -165,7 +175,7 @@ describe("fresh parent dashboard safety", () => {
         expect((await response.json()).student.totalXp).toBe(0);
     });
 
-    it.each(["students", "profiles", "student_attendance_records", "student_growth_records", "announcements"])("fails safely for %s errors, not an empty success", async (table) => {
+    it.each(["students", "profiles", "student_attendance_records", "student_growth_records", "announcements", "user_course_progress", "student_activity_log", "xp_history"])("fails safely for %s errors, not an empty success", async (table) => {
         fixture({}, { [table]: { message: "private database detail", code: "42501" } });
         const response = await request();
         expect(response.status).toBe(503);
@@ -208,11 +218,57 @@ describe("fresh parent dashboard safety", () => {
 
     it("preserves the legacy RPC and tables when fresh mode is disabled", async () => {
         vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "legacy");
-        const { from, rpc } = fixture();
-        expect((await request()).status).toBe(200);
+        const { from, rpc, queries } = fixture();
+        const response = await request();
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body).not.toHaveProperty("courses");
+        expect(body).not.toHaveProperty("learningAccountLinked");
+        expect(body.activity).not.toHaveProperty("scope");
         expect(rpc).toHaveBeenCalledWith("growth_api_monthly_attendance", expect.objectContaining({ p_student_id: "student-1" }));
         expect(from).toHaveBeenCalledWith("student_growth_management");
         expect(from).not.toHaveBeenCalledWith("student_attendance_records");
+        expect(queries.get("xp_history")?.[0].limit).toHaveBeenCalledWith(200);
+        expect(queries.get("xp_history")?.[0].range).not.toHaveBeenCalled();
+    });
+
+    it("returns only the authenticated child's compact course summary", async () => {
+        const { queries } = fixture({ user_course_progress: [{
+            user_id: "auth-1", course_id: "3", progress: 50, completed_lessons: ["private-unit-1", "private-unit-2"],
+            is_completed: false, updated_at: "2026-09-09T10:00:00Z", internal_note: "not public",
+        }] });
+        const response = await request();
+        const body = await response.json();
+        expect(response.status).toBe(200);
+        expect(body.courses).toEqual([{ courseId: "3", progress: 50, completedLessonsCount: 2, isCompleted: false, updatedAt: "2026-09-09T10:00:00Z" }]);
+        expect(queries.get("user_course_progress")?.[0].eq).toHaveBeenCalledWith("user_id", "auth-1");
+        expect(JSON.stringify(body.courses)).not.toMatch(/private-unit|auth-1|internal_note/);
+    });
+
+    it("rejects a mismatched course owner rather than leaking another student's progress", async () => {
+        fixture({ user_course_progress: [{ user_id: "other-auth", course_id: "3", progress: 100, completed_lessons: [], is_completed: true, updated_at: "2026-09-09T10:00:00Z" }] });
+        const response = await request();
+        expect(response.status).toBe(503);
+        expect(await response.json()).not.toHaveProperty("courses");
+    });
+
+    it("aggregates more than 30 visits and uses Korean midnight for today's minutes", async () => {
+        vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-09T15:10:00Z"));
+        const { queries } = fixture({ student_activity_log: Array.from({ length: 31 }, (_, index) => ({
+            id: `fake-visit-${index}`, user_id: "auth-1", event_type: "page_view", course_title: "가짜 과정",
+            unit_title: "가짜 단원", page_title: "가짜 페이지", duration_seconds: index === 30 ? 60 : 120,
+            created_at: index === 30 ? "2026-09-09T14:59:00Z" : "2026-09-09T15:01:00Z",
+        })) });
+        const response = await request();
+        const body = await response.json();
+        expect(response.status).toBe(200);
+        expect(body.activity).toEqual(expect.objectContaining({
+            todayMinutes: 60, totalMinutes: 61, scope: "last_30_days",
+            periodStart: "2026-08-12", periodEnd: "2026-09-10", timeZone: "Asia/Seoul",
+        }));
+        expect(body.activity.recent).toHaveLength(10);
+        expect(JSON.stringify(body.activity)).not.toMatch(/fake-visit|auth-1/);
+        expect(queries.get("student_activity_log")?.[0].gte).toHaveBeenCalledWith("created_at", "2026-08-11T15:00:00.000Z");
     });
 
     it("matches monthly DB totals including leap-year boundaries", async () => {
@@ -222,5 +278,58 @@ describe("fresh parent dashboard safety", () => {
         expect(result.data?.data.summary).toEqual({ scheduled: 3, present: 1, absent: 1, upcoming: 1, makeup: 1, completed: 2 });
         expect(queries.get("student_attendance_records")?.[0].gte).toHaveBeenCalledWith("class_date", "2028-02-01");
         expect(queries.get("student_attendance_records")?.[0].lte).toHaveBeenCalledWith("class_date", "2028-02-29");
+    });
+
+    it("uses KST XP days, includes penalties and preserves canonical lifetime XP", async () => {
+        const { queries } = fixture({
+            profiles: [{ id: "auth-1", display_name: "가짜학생", total_xp: 99999, level: 3, role: "student" }],
+            xp_history: [
+                { id: "fake-today-award", user_id: "auth-1", action_type: "lesson_view", xp_amount: 10, created_at: "2026-09-09T15:00:00Z" },
+                { id: "fake-today-penalty", user_id: "auth-1", action_type: "wrong_answer", xp_amount: -15, created_at: "2026-09-09T15:01:00Z" },
+                { id: "fake-yesterday", user_id: "auth-1", action_type: "unit_complete", xp_amount: 30, created_at: "2026-09-09T14:59:59Z" },
+            ],
+        });
+        const response = await request();
+        const body = await response.json();
+        expect(response.status).toBe(200);
+        expect(body.xp.total).toBe(430);
+        expect(body.student.totalXp).toBe(430);
+        expect(body.xp.today).toBe(-5);
+        expect(body.xp.weekly).toHaveLength(7);
+        expect(body.xp.weekly[0]).toEqual({ date: "2026-09-04", xp: 0 });
+        expect(body.xp.weekly[5]).toEqual({ date: "2026-09-09", xp: 30 });
+        expect(body.xp.weekly[6]).toEqual({ date: "2026-09-10", xp: -5 });
+        expect(JSON.stringify(body.xp)).not.toMatch(/fake-today|fake-yesterday|auth-1|user_id/);
+        expect(queries.get("xp_history")?.[0].gte).toHaveBeenCalledWith("created_at", "2026-08-11T15:00:00.000Z");
+        expect(queries.get("xp_history")?.[0].lt).toHaveBeenCalledWith("created_at", "2026-09-09T15:10:00.000Z");
+    });
+
+    it.each([201, 2000, 2001])("does not silently truncate %i XP records", async (count) => {
+        const { queries } = fixture({ xp_history: Array.from({ length: count }, (_, index) => ({
+            id: `fake-xp-${index}`, user_id: "auth-1", action_type: "lesson_view", xp_amount: 2,
+            created_at: "2026-09-09T15:01:00Z",
+        })) });
+        const response = await request();
+        const body = await response.json();
+        expect(response.status).toBe(count > 2000 ? 503 : 200);
+        if (count <= 2000) {
+            expect(body.xp.today).toBe(count * 2);
+            expect(body.xp.weekly[6].xp).toBe(count * 2);
+            expect(body.xp.total).toBe(430);
+            expect(body.xp.history).toHaveLength(20);
+        } else {
+            expect(body).not.toHaveProperty("xp");
+            expect(response.headers.get("Cache-Control")).toBe("no-store");
+        }
+        expect(queries.get("xp_history")).toHaveLength(count > 201 ? 11 : 2);
+    });
+
+    it("rejects a mismatched XP owner instead of exposing another student's points", async () => {
+        fixture({ xp_history: [{ id: "other-private-xp", user_id: "other-auth", action_type: "lesson_view", xp_amount: 999, created_at: "2026-09-09T15:01:00Z" }] });
+        const response = await request();
+        expect(response.status).toBe(503);
+        const body = await response.json();
+        expect(body).not.toHaveProperty("xp");
+        expect(JSON.stringify(body)).not.toMatch(/other-private-xp|other-auth/);
     });
 });

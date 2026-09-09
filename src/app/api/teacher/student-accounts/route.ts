@@ -523,7 +523,7 @@ async function deactivateAccountWithAdmin(
 
     const { data: student, error: studentError } = await admin
         .from("students")
-        .select(STUDENT_COLUMNS)
+        .select(usesHashedStudentAccessCodes() ? HASHED_STUDENT_COLUMNS : STUDENT_COLUMNS)
         .eq("id", studentId)
         .maybeSingle();
 

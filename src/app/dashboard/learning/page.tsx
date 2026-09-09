@@ -1,9 +1,8 @@
 ﻿"use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef, Component, ReactNode } from "react";
+import { useState, useEffect, useCallback, useRef, Component, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { COURSES, STUDENT_SHELF_COURSES } from "@/data/courses";
 import { canAccessContent, getTierInfo } from "@/lib/xp-engine";
@@ -12,6 +11,8 @@ import { useUserProgress } from "@/hooks/useUserProgress";
 import BadgeIcon from "@/components/icons/BadgeIcon";
 import StudentHomeScreen from "./components/StudentHomeScreen";
 import LearningResumeCard from "./components/LearningResumeCard";
+import { LearningDataNotice } from "@/features/growth-v2/student/LearningDataNotice";
+import { useDashboardCourseProgress } from "@/features/growth-v2/student/useDashboardCourseProgress";
 
 const Scene3D = dynamic(() => import("@/components/dashboard3d/Scene"), { ssr: false });
 
@@ -60,7 +61,7 @@ function BookCard({
     course, progress, index, onClick, locked, requiredTierName, onComingSoon,
 }: {
     course: typeof COURSES[0];
-    progress: number;
+    progress: number | null;
     index: number;
     onClick: () => void;
     locked?: boolean;
@@ -144,7 +145,7 @@ function BookCard({
                     <div className="bk-cover-info">
                         <span className="bk-cover-title">{course.title}</span>
                     </div>
-                    {progress > 0 && (
+                    {progress !== null && progress > 0 && (
                         <div className="bk-cover-progress">
                             <div className="bk-cover-progress-fill" style={{ width: `${progress}%` }} />
                         </div>
@@ -203,7 +204,7 @@ function BookCard({
                     <div className="bk-back-content">
                         <span className="bk-back-title">{course.title}</span>
                         <p className="bk-back-desc">{course.description}</p>
-                        {progress > 0 && (
+                        {progress !== null && progress > 0 && (
                             <div className="bk-back-pbar"><div className="bk-back-pbar-fill" style={{ width: `${progress}%` }} /></div>
                         )}
                         <button className="bk-back-btn" onClick={(e) => { e.stopPropagation(); if (!locked) onClick(); }}
@@ -239,36 +240,9 @@ export default function LearningDashboard() {
         return () => window.removeEventListener("resize", detect);
     }, []);
 
-    const { progress: userProgress } = useUserProgress();
-    const [courseProgress, setCourseProgress] = useState<Record<string, number>>({});
-    const [isLoading, setIsLoading] = useState(true);
-    const [ready, setReady] = useState(false);
-    const supabase = useMemo(() => createClient(), []);
+    const { progress: userProgress, ...progressState } = useUserProgress();
+    const courseState = useDashboardCourseProgress(user?.id);
     const { toast, show: showToast } = useToast();
-
-    useEffect(() => {
-        async function load() {
-            if (!user) { setIsLoading(false); return; }
-            try {
-                const { data } = await supabase
-                    .from("user_course_progress").select("*").eq("user_id", user.id);
-                if (data) {
-                    const m: Record<string, number> = {};
-                    data.forEach((p: { course_id: string; completed_lessons?: number | string[]; is_completed?: boolean }) => {
-                        const completed = typeof p.completed_lessons === "number"
-                            ? p.completed_lessons
-                            : (Array.isArray(p.completed_lessons) ? p.completed_lessons.length : 0);
-                        const c = COURSES.find(c => c.id === p.course_id);
-                        m[p.course_id] = p.is_completed ? 100 : Math.round((completed / (c?.totalUnits || 1)) * 100);
-                    });
-                    setCourseProgress(m);
-                }
-            } catch (e) { if (process.env.NODE_ENV === 'development') console.error(e); }
-            setIsLoading(false);
-            requestAnimationFrame(() => setReady(true));
-        }
-        load();
-    }, [user, supabase]);
 
     const go = useCallback((id: string) => { router.push(`/dashboard/learning/courses/${id}`); }, [router]);
 
@@ -278,22 +252,13 @@ export default function LearningDashboard() {
 
     // Keep every Hook above the responsive return so resizing never changes
     // their call order. Mobile rendering must not wait for desktop progress.
-    if (isMobile) return <StudentHomeScreen />;
-
-    if (isLoading) {
-        return (
-            <div style={{ position:"fixed",inset:0,background:"#f0f4ff",display:"flex",alignItems:"center",justifyContent:"center" }}>
-                <div style={{ width:40,height:40,borderRadius:"50%",border:"3px solid rgba(59,130,246,0.2)",borderTopColor:"#3b82f6",animation:"spin .8s linear infinite" }} />
-                <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-            </div>
-        );
-    }
+    if (isMobile) return <><LearningDataNotice label="코스 진도" {...courseState} /><StudentHomeScreen /></>;
 
     const normalizedUserName = (user?.name || "").replace(/\s+/g, "");
     const isAdminUser = user?.role === "teacher" || (user?.role as string) === "admin" || normalizedUserName === "장민";
 
     return (
-        <div className={`pg${ready ? " rdy" : ""}`}>
+        <div className="pg rdy">
             {/* 3D Scene removed ??was showing old "book" design behind cards */}
 
             <style>{`
@@ -641,6 +606,9 @@ export default function LearningDashboard() {
                 </div>
             </div>
 
+            <LearningDataNotice {...progressState} />
+            <LearningDataNotice label="코스 진도" {...courseState} />
+
             {/* Welcome Banner removed */}
 
             {/* Quick Access Cards removed */}
@@ -668,7 +636,7 @@ export default function LearningDashboard() {
                 {/* 학생에게는 학원의 5개 대표 교육상품만 노출 */}
                 <div className="pg-r4">
                     {STUDENT_SHELF_COURSES.map((c,i) => (
-                        <BookCard key={c.id} course={c} progress={courseProgress[c.id]||0} index={i} onClick={() => go(c.id)} locked={!!c.requiredTier && !canAccessContent(userProgress.tier, c.requiredTier)} requiredTierName={c.requiredTier} onComingSoon={() => showToast("以鍮?以묒엯?덈떎. 怨??ㅽ뵂???덉젙?댁뿉??")} />
+                        <BookCard key={c.id} course={c} progress={courseState.hasLoaded ? courseState.values[c.id] ?? 0 : null} index={i} onClick={() => go(c.id)} locked={!!c.requiredTier && (!progressState.hasLoaded || !canAccessContent(userProgress.tier, c.requiredTier))} requiredTierName={c.requiredTier} onComingSoon={() => showToast("以鍮?以묒엯?덈떎. 怨??ㅽ뵂???덉젙?댁뿉??")} />
                     ))}
                 </div>
             </div>

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     return {
         eq, select, from, client: { from }, push: vi.fn(),
         user: { id: "fake-responsive-student", name: "가짜화면학생", role: "student" },
+        progressState: { loading: false, error: null as string | null, hasLoaded: true, refresh: vi.fn().mockResolvedValue(undefined) },
     };
 });
 
@@ -20,7 +21,7 @@ vi.mock("@/contexts/AuthContext", () => ({
     useAuth: () => ({ user: mocks.user }),
 }));
 vi.mock("@/hooks/useUserProgress", () => ({
-    useUserProgress: () => ({ progress: { tier: "Iron", level: 1, xp: 0 } }),
+    useUserProgress: () => ({ progress: { tier: "Iron", level: 1, xp: 0 }, ...mocks.progressState }),
 }));
 vi.mock("@/components/ui/HomeworkBanner", () => ({ default: () => null }));
 vi.mock("@/app/dashboard/learning/components/LearningResumeCard", () => ({ default: () => null }));
@@ -55,6 +56,10 @@ describe("Growth 2.0 learning dashboard responsive Hook order", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.user.id = "fake-responsive-student";
+        mocks.progressState.loading = false;
+        mocks.progressState.error = null;
+        mocks.progressState.hasLoaded = true;
         standaloneMedia = false;
         setWidth(1280);
         Object.defineProperty(navigator, "standalone", { configurable: true, value: false });
@@ -148,5 +153,40 @@ describe("Growth 2.0 learning dashboard responsive Hook order", () => {
         expect(await screen.findByRole("heading", { name: mobileHeading })).toBeInTheDocument();
         await resize(1280);
         expect(await screen.findByRole("button", { name: /성장기록/ })).toBeInTheDocument();
+    });
+
+    it("shows course-query failure and repeated retry failure without a confirmed zero", async () => {
+        mocks.eq.mockResolvedValue({ data: null, error: { message: "가짜 코스 오류" } });
+        render(<LearningDashboard />);
+        expect(await screen.findByRole("alert")).toHaveTextContent("코스 진도 정보를 불러오지 못했습니다.");
+        expect(screen.getByRole("alert")).toHaveTextContent("기록이 0이라는 뜻은 아닙니다.");
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "코스 진도 다시 시도" })); });
+        expect(screen.getByRole("button", { name: "코스 진도 다시 시도" })).toBeEnabled();
+        expect(document.querySelector(".bk-cover-progress-fill")).toBeNull();
+        mocks.eq.mockResolvedValueOnce({ data: [], error: null });
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "코스 진도 다시 시도" })); });
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("keeps XP failure visible when retry fails and calls the progress refresh", async () => {
+        mocks.progressState.error = "가짜 XP 오류";
+        mocks.progressState.hasLoaded = false;
+        render(<LearningDashboard />);
+        expect(await screen.findByRole("alert")).toHaveTextContent("학습 XP 정보를 불러오지 못했습니다.");
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "학습 XP 다시 시도" })); });
+        expect(mocks.progressState.refresh).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("alert")).toHaveTextContent("기록이 0이라는 뜻은 아닙니다.");
+    });
+
+    it("removes the previous student's course bars while the new account loads", async () => {
+        mocks.eq.mockResolvedValueOnce({ data: [{ course_id: "fake-responsive-course", progress: 75 }], error: null });
+        const { rerender } = render(<LearningDashboard />);
+        await act(async () => {});
+        expect(document.querySelector<HTMLElement>(".bk-cover-progress-fill")?.style.width).toBe("75%");
+        mocks.eq.mockReturnValueOnce(new Promise(() => {}));
+        mocks.user.id = "fake-other-student";
+        rerender(<LearningDashboard />);
+        expect(document.querySelector(".bk-cover-progress-fill")).toBeNull();
+        expect(screen.getByRole("status")).toHaveTextContent("코스 진도 정보를 확인하고 있습니다.");
     });
 });

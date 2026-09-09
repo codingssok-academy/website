@@ -1,5 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { GAMIFICATION_CACHE_CHANGED, hasGamificationOwner, normalizeServerStreak, readOwnedGamificationCache, writeOwnedGamificationCache } from "@/lib/gamification-sync";
 
 /* ═══════════════════════════════════════
    스트릭 시스템 — 연속 학습일 추적
@@ -41,34 +43,36 @@ export function getLastNDays(n: number): string[] {
     return dates;
 }
 
-function loadStreak(): StreakData {
-    if (typeof window === "undefined") return defaultStreak();
+function loadStreak(owner: string | null): StreakData {
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        return raw ? JSON.parse(raw) : defaultStreak();
-    } catch { return defaultStreak(); }
-}
-
-function defaultStreak(): StreakData {
-    return {
-        currentStreak: 0,
-        longestStreak: 0,
-        lastActiveDate: "",
-        activeDates: [],
-        iceItems: 1, // start with 1 free ice
-        frozenDates: [],
-        totalDays: 0,
-    };
-}
-
-function saveStreak(data: StreakData) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch { }
+        const raw = readOwnedGamificationCache(owner, STORAGE_KEY);
+        return normalizeServerStreak(raw ? JSON.parse(raw) : null);
+    } catch { return normalizeServerStreak(null); }
 }
 
 export function useStreak() {
-    const [streak, setStreak] = useState<StreakData>(() => loadStreak());
+    const { user, loading } = useAuth();
+    const owner = !loading && user ? user.id : null;
+    const [snapshot, setSnapshot] = useState(() => ({ owner, data: loadStreak(owner) }));
+    // Render-time masking prevents even one frame of the previous account's state.
+    const streak = snapshot.owner === owner && hasGamificationOwner(owner) ? snapshot.data : loadStreak(owner);
 
-    useEffect(() => { saveStreak(streak); }, [streak]);
+    useEffect(() => {
+        const reload = () => setSnapshot({ owner, data: loadStreak(owner) });
+        window.addEventListener(GAMIFICATION_CACHE_CHANGED, reload);
+        window.addEventListener("storage", reload);
+        return () => {
+            window.removeEventListener(GAMIFICATION_CACHE_CHANGED, reload);
+            window.removeEventListener("storage", reload);
+        };
+    }, [owner]);
+    useEffect(() => {
+        if (snapshot.owner === owner) writeOwnedGamificationCache(owner, STORAGE_KEY, JSON.stringify(snapshot.data));
+    }, [owner, snapshot]);
+    const setStreak = useCallback((update: (previous: StreakData) => StreakData) => {
+        if (!hasGamificationOwner(owner)) return;
+        setSnapshot(current => ({ owner, data: update(current.owner === owner ? current.data : loadStreak(owner)) }));
+    }, [owner]);
 
     // Check in today (called when user does any learning activity)
     const checkIn = useCallback(() => {
@@ -104,7 +108,7 @@ export function useStreak() {
                 totalDays: newActiveDates.length,
             };
         });
-    }, []);
+    }, [setStreak]);
 
     // Use ice item to freeze a missed day
     const useIce = useCallback(() => {
@@ -117,10 +121,11 @@ export function useStreak() {
                 frozenDates: [...prev.frozenDates, yesterday],
             };
         });
-    }, []);
+    }, [setStreak]);
 
     // Purchase ice with XP (Supabase 연동)
     const purchaseIce = useCallback(async (userId?: string) => {
+        if (!hasGamificationOwner(owner) || (userId && userId !== owner)) return;
         setStreak(prev => ({
             ...prev,
             iceItems: prev.iceItems + 1,
@@ -138,7 +143,7 @@ export function useStreak() {
                 });
             } catch { /* silent */ }
         }
-    }, []);
+    }, [owner, setStreak]);
 
     // Check if streak is at risk (last active was yesterday, not today yet)
     const isAtRisk = streak.lastActiveDate !== getToday() && streak.currentStreak > 0;

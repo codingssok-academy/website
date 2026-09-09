@@ -9,11 +9,12 @@ import { useUserProgress } from "@/hooks/useUserProgress";
 import { getLevelTitle } from "@/lib/xp-engine";
 import StudentBottomNav from "./components/StudentBottomNav";
 import { PageTransition } from "@/components/motion/page-transition";
+import { LearningDataNotice } from "@/features/growth-v2/student/LearningDataNotice";
 
 /* ── Mobile Top Header ── */
 function MobileHeader() {
     const { user, signOut } = useAuth();
-    const { progress } = useUserProgress();
+    const { progress, ...progressState } = useUserProgress();
     const levelInfo = getLevelTitle(progress.level);
     const [hasNotif, setHasNotif] = useState(false);
 
@@ -113,7 +114,7 @@ function MobileHeader() {
                 {/* Right: Name + Level badge + Notification */}
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     {/* Level badge */}
-                    <div
+                    {progressState.hasLoaded ? <div
                         style={{
                             display: "flex",
                             alignItems: "center",
@@ -135,7 +136,7 @@ function MobileHeader() {
                         >
                             Lv.{progress.level}
                         </span>
-                    </div>
+                    </div> : <span style={{ fontSize: 11, color: "#64748b" }}>레벨 확인 중</span>}
 
                     {/* Student name */}
                     <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 5 }}>
@@ -202,6 +203,7 @@ function MobileHeader() {
                     </motion.button>
                 </div>
             </div>
+            <LearningDataNotice {...progressState} />
         </header>
     );
 }

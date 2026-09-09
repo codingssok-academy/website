@@ -2,11 +2,12 @@
 
 /**
  * Gamification Sync Layer
- * Synchronizes localStorage gamification data with Supabase for cross-device support.
+ * Reads server-owned gamification data for cross-device display.
+ * Browser caches must never overwrite the protected progress summary.
  *
  * localStorage keys synced:
  *   codingssok_streak        -> user_progress.streak_data (JSONB)
- *   codingssok_badges        -> user_badges table (upsert each badge)
+ *   codingssok_badges        <- user_badges table (read only)
  *   codingssok_hints         -> user_progress.hints_count (integer)
  *   codingssok_xp_boost      -> user_progress.xp_boost_data (JSONB)
  *   codingssok_profile_effects -> user_progress.profile_effects (JSONB)
@@ -15,6 +16,7 @@
 
 import { useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase";
+import type { StreakData } from "@/hooks/useStreak";
 
 // ── localStorage helpers ──
 
@@ -28,55 +30,56 @@ function lsSet(key: string, value: string) {
     try { localStorage.setItem(key, value); } catch { /* silent */ }
 }
 
-function lsGetJSON<T>(key: string, fallback: T): T {
-    const raw = lsGet(key);
-    if (!raw) return fallback;
-    try { return JSON.parse(raw) as T; } catch { return fallback; }
+const OWNER_KEY = "codingssok_gamification_user";
+export const GAMIFICATION_CACHE_CHANGED = "codingssok-gamification-cache-changed";
+const CACHE_KEYS = ["codingssok_streak", "codingssok_hints", "codingssok_xp_boost", "codingssok_profile_effects", "codingssok_code_runs", "codingssok_badges"];
+
+export function hasGamificationOwner(userId: string | null) {
+    return Boolean(userId && lsGet(OWNER_KEY) === userId);
 }
 
-// ── Push: localStorage -> Supabase ──
+export function readOwnedGamificationCache(userId: string | null, key: string) {
+    return hasGamificationOwner(userId) ? lsGet(key) : null;
+}
 
-export async function syncGamificationToSupabase(userId: string): Promise<void> {
-    if (typeof window === "undefined" || !userId) return;
+export function writeOwnedGamificationCache(userId: string | null, key: string, value: string) {
+    if (hasGamificationOwner(userId)) lsSet(key, value);
+}
 
-    try {
-        const supabase = createClient();
+function notifyCache(userId: string | null) {
+    window.dispatchEvent(new CustomEvent(GAMIFICATION_CACHE_CHANGED, { detail: { userId } }));
+}
 
-        const streakData = lsGetJSON("codingssok_streak", {});
-        const profileEffects = lsGetJSON<string[]>("codingssok_profile_effects", []);
-        const totalCodeRuns = parseInt(lsGet("codingssok_code_runs") || "0", 10);
-        const badges: string[] = lsGetJSON("codingssok_badges", []);
-
-        // Upsert gamification fields into user_progress
-        // NOTE: hints_count and xp_boost_data are NOT pushed from localStorage
-        // to prevent client-side manipulation. These are managed server-side only.
-        await supabase
-            .from("user_progress")
-            .upsert(
-                {
-                    user_id: userId,
-                    streak_data: streakData,
-                    profile_effects: profileEffects,
-                    total_code_runs: totalCodeRuns,
-                    gamification_synced_at: new Date().toISOString(),
-                },
-                { onConflict: "user_id" }
-            );
-
-        // Upsert badges individually
-        if (badges.length > 0) {
-            const badgeRows = badges.map((badge) => ({
-                user_id: userId,
-                badge_name: badge,
-                earned_at: new Date().toISOString(),
-            }));
-            await supabase
-                .from("user_badges")
-                .upsert(badgeRows, { onConflict: "user_id,badge_name" });
-        }
-    } catch {
-        // Silent — don't block UI on sync failure
+function prepareCacheOwner(userId: string | null) {
+    if (lsGet(OWNER_KEY) === (userId || "")) return;
+    for (const key of CACHE_KEYS) {
+        try { localStorage.removeItem(key); } catch { /* optional cache */ }
     }
+    if (userId) {
+        try { localStorage.removeItem(`codingssok_gamification_synced_at:${userId}`); } catch { /* optional cache */ }
+    }
+    lsSet(OWNER_KEY, userId || "");
+    notifyCache(userId);
+}
+
+// A new account has streak_data={}; widgets require complete arrays and counters.
+export function normalizeServerStreak(value: unknown): StreakData {
+    const row = value && typeof value === "object" && !Array.isArray(value)
+        ? value as Record<string, unknown> : {};
+    const count = (input: unknown) => typeof input === "number" && Number.isSafeInteger(input) && input >= 0 ? input : 0;
+    const dates = (input: unknown): string[] => Array.isArray(input)
+        ? [...new Set(input.filter((date): date is string => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)))] : [];
+    return {
+        currentStreak: count(row.currentStreak), longestStreak: count(row.longestStreak),
+        lastActiveDate: typeof row.lastActiveDate === "string" ? row.lastActiveDate : "",
+        activeDates: dates(row.activeDates), frozenDates: dates(row.frozenDates),
+        iceItems: count(row.iceItems), totalDays: count(row.totalDays),
+    };
+}
+
+// Compatibility entry point: legacy callers now refresh, never push local totals.
+export async function syncGamificationToSupabase(userId: string): Promise<void> {
+    await syncGamificationFromSupabase(userId);
 }
 
 // ── Pull: Supabase -> localStorage ──
@@ -86,44 +89,42 @@ export async function syncGamificationFromSupabase(userId: string): Promise<void
 
     try {
         const supabase = createClient();
+        const initialAuth = await supabase.auth.getUser();
+        if (initialAuth.error || initialAuth.data.user?.id !== userId) return;
+        // Clear another account's rewards even if this account's next read fails.
+        prepareCacheOwner(userId);
 
         // Fetch gamification columns from user_progress
-        const { data: up } = await supabase
+        const { data: up, error } = await supabase
             .from("user_progress")
             .select("streak_data, hints_count, xp_boost_data, profile_effects, total_code_runs, gamification_synced_at")
             .eq("user_id", userId)
             .single();
 
-        if (!up || !up.gamification_synced_at) return; // No server data yet
+        if (error || !up) return;
 
-        const serverTime = new Date(up.gamification_synced_at).getTime();
+        // A delayed read from a signed-out account cannot replace the next user's cache.
+        const { data: { user }, error: authError } = await supabase.auth.getUser();
+        if (authError || user?.id !== userId) return;
+        const sameOwner = lsGet(OWNER_KEY) === userId;
+
+        const serverTime = up.gamification_synced_at ? new Date(up.gamification_synced_at).getTime() : 0;
 
         // Check local timestamp to avoid overwriting newer local data
-        const localSyncRaw = lsGet("codingssok_gamification_synced_at");
+        const localSyncRaw = lsGet(`codingssok_gamification_synced_at:${userId}`);
         const localTime = localSyncRaw ? new Date(localSyncRaw).getTime() : 0;
 
-        if (serverTime <= localTime) return; // Local data is newer or same
+        if (sameOwner && serverTime > 0 && serverTime <= localTime) return;
 
-        // Server data is newer — overwrite localStorage
-        if (up.streak_data && Object.keys(up.streak_data).length > 0) {
-            lsSet("codingssok_streak", JSON.stringify(up.streak_data));
-        }
-
-        if (up.hints_count != null && up.hints_count > 0) {
-            lsSet("codingssok_hints", String(up.hints_count));
-        }
-
-        if (up.xp_boost_data && Object.keys(up.xp_boost_data).length > 0) {
-            lsSet("codingssok_xp_boost", JSON.stringify(up.xp_boost_data));
-        }
-
-        if (up.profile_effects && Array.isArray(up.profile_effects) && up.profile_effects.length > 0) {
-            lsSet("codingssok_profile_effects", JSON.stringify(up.profile_effects));
-        }
-
-        if (up.total_code_runs != null && up.total_code_runs > 0) {
-            lsSet("codingssok_code_runs", String(up.total_code_runs));
-        }
+        // Empty/zero server values also clear the previous account's local rewards.
+        lsSet("codingssok_streak", JSON.stringify(normalizeServerStreak(up.streak_data)));
+        lsSet("codingssok_hints", String(up.hints_count ?? 0));
+        lsSet("codingssok_xp_boost", JSON.stringify(up.xp_boost_data || {}));
+        lsSet("codingssok_profile_effects", JSON.stringify(up.profile_effects || []));
+        lsSet("codingssok_code_runs", String(up.total_code_runs ?? 0));
+        if (!sameOwner) lsSet("codingssok_badges", "[]");
+        lsSet(OWNER_KEY, userId);
+        notifyCache(userId);
 
         // Fetch badges from user_badges table
         const { data: badges } = await supabase
@@ -131,16 +132,16 @@ export async function syncGamificationFromSupabase(userId: string): Promise<void
             .select("badge_name")
             .eq("user_id", userId);
 
-        if (badges && badges.length > 0) {
-            const localBadges: string[] = lsGetJSON("codingssok_badges", []);
+        const currentAuth = await supabase.auth.getUser();
+        if (currentAuth.error || currentAuth.data.user?.id !== userId || lsGet(OWNER_KEY) !== userId) return;
+        if (badges) {
             const serverBadges = (badges as { badge_name: string }[]).map((b) => b.badge_name);
-            // Merge: keep union of local and server badges
-            const merged = Array.from(new Set([...localBadges, ...serverBadges]));
-            lsSet("codingssok_badges", JSON.stringify(merged));
+            lsSet("codingssok_badges", JSON.stringify(serverBadges));
         }
 
         // Update local sync timestamp
-        lsSet("codingssok_gamification_synced_at", up.gamification_synced_at);
+        lsSet(`codingssok_gamification_synced_at:${userId}`, up.gamification_synced_at || "");
+        notifyCache(userId);
     } catch {
         // Silent — don't block UI on sync failure
     }
@@ -154,14 +155,15 @@ export function useGamificationSync(userId: string | null) {
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
     useEffect(() => {
+        prepareCacheOwner(userId);
         if (!userId) return;
 
         // Pull from server on mount (new device / fresh login)
         syncGamificationFromSupabase(userId);
 
-        // Push to server periodically
+        // Refresh server-owned state periodically. There is no browser write path.
         intervalRef.current = setInterval(() => {
-            syncGamificationToSupabase(userId);
+            syncGamificationFromSupabase(userId);
         }, SYNC_INTERVAL_MS);
 
         return () => {

@@ -43,6 +43,9 @@ function makeBuilder(data: unknown) {
   builder.lte = chain;
   builder.neq = chain;
   builder.gte = chain;
+  builder.lt = chain;
+  builder.range = chain;
+  builder.abortSignal = chain;
   builder.order = chain;
   builder.limit = chain;
   builder.single = vi.fn(async () => result);
@@ -144,5 +147,10 @@ describe("fresh parent dashboard growth connection", () => {
     expect(body.growth.history).toEqual([
       expect.objectContaining({ id: "growth-old", classProgress: "가짜 조건문" }),
     ]);
+    expect(buildersByTable.get("xp_history")?.[0].eq).toHaveBeenCalledWith("user_id", "student-auth-1");
+    expect(buildersByTable.get("xp_history")?.[0].range).toHaveBeenCalledWith(0, 199);
+    expect(body.xp.total).toBe(30);
+    expect(body.xp.today).toBe(0);
+    expect(body.xp.weekly).toHaveLength(7);
   });
 });

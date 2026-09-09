@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdminClient }));
 vi.mock("@/lib/auth-teacher", () => ({ requireTeacher: mocks.requireTeacher }));
 
-import { PATCH } from "./route";
+import { DELETE, PATCH } from "./route";
 
 function request(body: unknown) {
     return new NextRequest("https://www.codingssok.com/api/teacher/student-accounts", {
@@ -28,6 +28,28 @@ describe("student password administration in fresh database mode", () => {
 
     afterEach(() => {
         vi.unstubAllEnvs();
+    });
+
+    it("uses fresh student columns when checking account unlinking and still protects the actor", async () => {
+        const studentId = "11111111-1111-4111-8111-111111111111";
+        const select = vi.fn((columns: string) => {
+            if (columns.split(",").some(column => ["pin", "login_pin"].includes(column.trim()))) {
+                throw new Error("Legacy secret columns do not exist in fresh mode");
+            }
+            return { eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: studentId, auth_user_id: "teacher-user-id" }, error: null,
+            }) })) };
+        });
+        const update = vi.fn();
+        mocks.createAdminClient.mockReturnValue({ from: vi.fn(() => ({ select, update })) });
+        const response = await DELETE(new NextRequest("https://example.test/api/teacher/student-accounts", {
+            method: "DELETE", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ studentId }),
+        }));
+        expect(response.status).toBe(400);
+        expect((await response.json()).error).toContain("current admin");
+        expect(select).toHaveBeenCalledOnce();
+        expect(update).not.toHaveBeenCalled();
     });
 
     it("updates Auth and the hash RPC without writing login_pin", async () => {
