@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { AlertCircle, CheckCircle, Database, Edit3, Network, Plus, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import { useAdmin } from "./context";
@@ -50,8 +50,32 @@ export default function ParentCodeAdminPage() {
     const [issuedCode, setIssuedCode] = useState<{ code: string; names: string[] } | null>(null);
     const [guideText, setGuideText] = useState("");
     const [displayWarning, setDisplayWarning] = useState("");
+    const [guideTarget, setGuideTarget] = useState<ParentCodeRow | null>(null);
+    const [knownCode, setKnownCode] = useState("");
+    const [guideError, setGuideError] = useState("");
+    const [checkingCode, setCheckingCode] = useState(false);
+    const guidePanel = useRef<HTMLElement>(null);
+    const guideRequestVersion = useRef(0);
 
-    const loadRows = async () => {
+    useEffect(() => () => { guideRequestVersion.current += 1; }, []);
+
+    useEffect(() => {
+        if (guideTarget) {
+            guidePanel.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+            guidePanel.current?.focus();
+        }
+    }, [guideTarget]);
+
+    const closeGuideLookup = useCallback(() => {
+        guideRequestVersion.current += 1;
+        setGuideTarget(null);
+        setKnownCode("");
+        setGuideError("");
+        setCheckingCode(false);
+    }, []);
+
+    const loadRows = useCallback(async () => {
+        closeGuideLookup();
         setLoading(true);
         setCanMutate(false);
         setError("");
@@ -71,12 +95,12 @@ export default function ParentCodeAdminPage() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [closeGuideLookup]);
 
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void loadRows();
-    }, []);
+    }, [loadRows]);
 
     const filteredRows = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -119,6 +143,7 @@ export default function ParentCodeAdminPage() {
             return null;
         }
         setSaving(actionKey);
+        closeGuideLookup();
         setError("");
         setNotice("");
         setIssuedCode(null);
@@ -266,6 +291,39 @@ export default function ParentCodeAdminPage() {
             setNotice("새 인증번호를 복사했습니다. 학부모님께 안전하게 전달해주세요.");
         } catch {
             setError("인증번호 복사에 실패했습니다.");
+        }
+    };
+
+    const openGuide = (row: ParentCodeRow) => {
+        closeGuideLookup();
+        const code = displayCode(row);
+        if (code) { void copyGuide([row.name], code); return; }
+        setGuideText("");
+        setGuideTarget(row);
+    };
+
+    const verifyAndCopyGuide = async () => {
+        if (!guideTarget || checkingCode) return;
+        const version = ++guideRequestVersion.current;
+        const target = guideTarget;
+        const code = knownCode;
+        setCheckingCode(true);
+        setGuideError("");
+        try {
+            const res = await fetch("/api/teacher/parent-code-guide", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ studentId: target.studentId || target.id, name: target.name, code }),
+                cache: "no-store",
+            });
+            const data = await res.json();
+            if (guideRequestVersion.current !== version) return;
+            if (!res.ok || !data.success || data.verified !== true) throw new Error(data.error || "번호를 확인하지 못했습니다.");
+            closeGuideLookup();
+            await copyGuide([target.name], code);
+        } catch (err) {
+            if (guideRequestVersion.current === version) setGuideError(err instanceof Error ? err.message : "번호 확인에 실패했습니다.");
+        } finally {
+            if (guideRequestVersion.current === version) setCheckingCode(false);
         }
     };
 
@@ -474,6 +532,24 @@ export default function ParentCodeAdminPage() {
                     </div>
                 </div>
 
+                {guideTarget && (
+                    <section ref={guidePanel} tabIndex={-1} className="panel edit-panel" aria-label="안내문 인증번호 확인">
+                        <div className="panel-title">{guideTarget.name} 학부모 안내문</div>
+                        <p>기존 번호가 저장 화면에 표시되지 않아 바로 복사할 수 없습니다. 알고 계신 번호를 입력하면 변경 없이 확인하고 복사합니다.</p>
+                        <label>기존 학부모 인증번호
+                            <input aria-label="기존 학부모 인증번호" inputMode="numeric" autoComplete="off" maxLength={5} value={knownCode} disabled={checkingCode}
+                                onChange={event => setKnownCode(event.target.value.replace(/\D/g, "").slice(0, 5))} placeholder="알고 계신 5자리 번호" />
+                        </label>
+                        <div className="row-actions">
+                            <button className="outline-btn" onClick={verifyAndCopyGuide} disabled={checkingCode || knownCode.length !== 5}>{checkingCode ? "확인 중" : "기존 번호 확인 후 복사"}</button>
+                            <button className="outline-btn" onClick={() => reissueCode(guideTarget)} disabled={!canMutate || checkingCode || !!saving}>번호를 모르면 재발급</button>
+                            <button className="outline-btn" onClick={closeGuideLookup}>닫기</button>
+                        </div>
+                        <p className="hint">재발급을 선택하면 기존 번호가 바뀝니다. 먼저 기존에 보내신 문자에서 번호를 확인해보세요.</p>
+                        {guideError && <p className="alert error" role="alert">{guideError}</p>}
+                    </section>
+                )}
+
                 <div className="table-wrap">
                     <table>
                         <thead>
@@ -522,7 +598,7 @@ export default function ParentCodeAdminPage() {
                                         </td>
                                         <td>{formatDate(row.issuedAt)}</td>
                                         <td>
-                                            <button className="mini-btn" aria-label={`${row.name} 안내문 복사`} onClick={() => copyGuide([row.name], displayCode(row))} disabled={!displayCode(row)}>
+                                            <button className="mini-btn" aria-label={`${row.name} 안내문 복사`} onClick={() => openGuide(row)} disabled={row.source !== "database" || !!saving}>
                                                 안내문 복사
                                             </button>
                                         </td>

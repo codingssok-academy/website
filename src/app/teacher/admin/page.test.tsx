@@ -60,10 +60,43 @@ describe("parent code display and copyable guide", () => {
         const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
         render(<ParentCodeAdminPage />);
         await screen.findByText("번호 확인 불가");
-        expect(screen.getByRole("button", { name: "가짜학생 안내문 복사" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "가짜학생 안내문 복사" })).toBeEnabled();
+        fireEvent.click(screen.getByRole("button", { name: "가짜학생 안내문 복사" }));
+        expect(screen.getByRole("region", { name: "안내문 인증번호 확인" })).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "재발급" }));
         expect(confirm).toHaveBeenCalledWith(expect.stringContaining("기존 번호는 사용할 수 없게 됩니다"));
         expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("verifies a known code and copies the guide without requesting reissue", async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        const fetch = vi.fn().mockResolvedValueOnce(response({ rows: [{ ...fakeRow, code: "" }] }))
+            .mockResolvedValueOnce(response({ verified: true }));
+        vi.stubGlobal("fetch", fetch);
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: "가짜학생 안내문 복사" }));
+        fireEvent.change(screen.getByLabelText("기존 학부모 인증번호"), { target: { value: "01234" } });
+        fireEvent.click(screen.getByRole("button", { name: "기존 번호 확인 후 복사" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("학부모 인증번호: 01234")));
+        expect(fetch.mock.calls[1][0]).toBe("/api/teacher/parent-code-guide");
+        expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ name: fakeRow.name, studentId: fakeRow.studentId, code: "01234" });
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not copy a wrong number or replace it with an automatic reissue", async () => {
+        const writeText = vi.fn();
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        const fetch = vi.fn().mockResolvedValueOnce(response({ rows: [{ ...fakeRow, code: "" }] }))
+            .mockResolvedValueOnce({ ok: false, json: async () => ({ error: "번호가 일치하지 않습니다." }) });
+        vi.stubGlobal("fetch", fetch);
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: "가짜학생 안내문 복사" }));
+        fireEvent.change(screen.getByLabelText("기존 학부모 인증번호"), { target: { value: "99999" } });
+        fireEvent.click(screen.getByRole("button", { name: "기존 번호 확인 후 복사" }));
+        await screen.findByRole("alert");
+        expect(writeText).not.toHaveBeenCalled();
+        expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it("shows and copies a just-issued code even before the database display upgrade", async () => {
