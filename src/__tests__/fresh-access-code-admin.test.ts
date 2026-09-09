@@ -32,12 +32,13 @@ describe("fresh DB access-code administration", () => {
         expect(studentRoute).toContain("loginPinIssued");
     });
 
-    it("shows existing secrets only as issued status in secure admin screens", () => {
+    it("displays parent codes when available while student passwords stay hidden", () => {
         const parentPage = read("src/app/teacher/admin/page.tsx");
         const studentPage = read("src/app/teacher/admin/students/page.tsx");
 
-        expect(parentPage).toContain("안전하게 발급됨");
-        expect(parentPage).toContain("화면을 벗어나면 다시 볼 수 없습니다.");
+        expect(parentPage).toContain("번호 확인 불가");
+        expect(parentPage).toContain("안내문 복사");
+        expect(parentPage).not.toContain("안전하게 발급됨");
         expect(studentPage).toContain("비밀번호 설정됨");
     });
 });

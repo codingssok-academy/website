@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./context", () => ({ useAdmin: () => ({ loading: false }) }));
@@ -9,6 +9,89 @@ import ParentCodeAdminPage from "./page";
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
+const fakeRow = {
+    id: "fake-student-id", studentId: "fake-student-id", name: "가짜학생", code: "12345",
+    codeIssued: true, source: "database", school: "가짜학교", grade: "2", className: "가짜반",
+    linked: false, feedbackRows: 0, issuedAt: null,
+};
+const response = (data: Record<string, unknown>) => ({ ok: true, json: async () => ({ success: true, secureMode: true, canMutate: true, ...data }) });
+
+describe("parent code display and copyable guide", () => {
+    it("shows the server-returned number and copies a complete parent-only guide", async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ rows: [fakeRow] })));
+        render(<ParentCodeAdminPage />);
+        await screen.findByText("12345");
+        fireEvent.click(screen.getByRole("button", { name: "가짜학생 안내문 복사" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+        const guide = writeText.mock.calls[0][0];
+        expect(guide).toContain("학생 이름: 가짜학생");
+        expect(guide).toContain("학부모 인증번호: 12345");
+        expect(guide).toContain("https://www.codingssok.com/parent");
+        expect(guide).toContain("앱 설치는 필요 없습니다");
+        expect(guide).toContain("학생 로그인 비밀번호(4자리)와 다릅니다");
+        expect(screen.getByLabelText("안내문 내용")).toHaveValue(guide);
+    });
+
+    it("offers selectable text when browser clipboard access is denied", async () => {
+        vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ rows: [fakeRow] })));
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: "가짜학생 안내문 복사" }));
+        await screen.findByText(/자동 복사가 되지 않았습니다/);
+        const textarea = screen.getByLabelText("안내문 내용") as HTMLTextAreaElement;
+        fireEvent.focus(textarea);
+        expect(textarea.readOnly).toBe(true);
+        expect(textarea.selectionEnd - textarea.selectionStart).toBe(textarea.value.length);
+    });
+
+    it("never fabricates an old hash-only code or automatically reissues one", async () => {
+        const fetch = vi.fn().mockResolvedValue(response({ rows: [{ ...fakeRow, code: "" }] }));
+        vi.stubGlobal("fetch", fetch);
+        const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+        render(<ParentCodeAdminPage />);
+        await screen.findByText("번호 확인 불가");
+        expect(screen.getByRole("button", { name: "가짜학생 안내문 복사" })).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", { name: "재발급" }));
+        expect(confirm).toHaveBeenCalledWith(expect.stringContaining("기존 번호는 사용할 수 없게 됩니다"));
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows and copies a just-issued code even before the database display upgrade", async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal("navigator", { clipboard: { writeText } });
+        vi.stubGlobal("fetch", vi.fn()
+            .mockResolvedValueOnce(response({ rows: [] }))
+            .mockResolvedValueOnce(response({ rows: [{ ...fakeRow, code: "" }], issuedCode: "01234", issuedStudentNames: [fakeRow.name], warning: "DB 설정 미적용" })));
+        render(<ParentCodeAdminPage />);
+        await waitFor(() => expect(screen.getByRole("button", { name: "코드 발급" })).toBeEnabled());
+        fireEvent.change(screen.getByPlaceholderText("학생 이름"), { target: { value: fakeRow.name } });
+        fireEvent.click(screen.getByRole("button", { name: "코드 발급" }));
+        await screen.findByText("이번에 발급한 번호 01234");
+        expect(screen.getByText("DB 설정 미적용")).toBeInTheDocument();
+        expect(within(screen.getByRole("table")).getByText("01234")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "가짜학생 안내문 복사" }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("학부모 인증번호: 01234")));
+    });
+
+    it("does not expose inactive codes or keep guide text after refreshing", async () => {
+        vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+        vi.stubGlobal("fetch", vi.fn()
+            .mockResolvedValueOnce(response({ rows: [fakeRow] }))
+            .mockResolvedValueOnce(response({ rows: [{ ...fakeRow, source: "inactive" }] })));
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: "가짜학생 안내문 복사" }));
+        await screen.findByLabelText("안내문 내용");
+        fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+        await screen.findByText("번호 확인 불가");
+        expect(screen.queryByText("12345")).toBeNull();
+        expect(screen.queryByLabelText("안내문 내용")).toBeNull();
+        expect(screen.getByRole("button", { name: "가짜학생 안내문 복사" })).toBeDisabled();
+    });
 });
 
 describe("fresh roster registration screen", () => {

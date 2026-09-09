@@ -48,12 +48,16 @@ export default function ParentCodeAdminPage() {
     const [canMutate, setCanMutate] = useState(false);
     const [secureMode, setSecureMode] = useState<boolean | null>(null);
     const [issuedCode, setIssuedCode] = useState<{ code: string; names: string[] } | null>(null);
+    const [guideText, setGuideText] = useState("");
+    const [displayWarning, setDisplayWarning] = useState("");
 
     const loadRows = async () => {
         setLoading(true);
         setCanMutate(false);
         setError("");
         setIssuedCode(null);
+        setGuideText("");
+        setDisplayWarning("");
         try {
             const res = await fetch("/api/teacher/parent-codes", { cache: "no-store" });
             const data = await res.json();
@@ -61,7 +65,7 @@ export default function ParentCodeAdminPage() {
             setRows(data.rows || []);
             setCanMutate(data.canMutate !== false);
             setSecureMode(data.secureMode === true);
-            if (data.warning) setNotice(data.warning);
+            setDisplayWarning(data.warning || "");
         } catch (err) {
             setError(err instanceof Error ? err.message : "목록을 불러오지 못했습니다.");
         } finally {
@@ -118,6 +122,7 @@ export default function ParentCodeAdminPage() {
         setError("");
         setNotice("");
         setIssuedCode(null);
+        setGuideText("");
         try {
             const res = await fetch("/api/teacher/parent-codes", {
                 method,
@@ -129,12 +134,13 @@ export default function ParentCodeAdminPage() {
             setRows(data.rows || []);
             setCanMutate(data.canMutate !== false);
             setSecureMode(data.secureMode === true);
+            setDisplayWarning(data.warning || "");
             if (typeof data.issuedCode === "string" && /^\d{5}$/.test(data.issuedCode)) {
                 const names = Array.isArray(data.issuedStudentNames)
                     ? data.issuedStudentNames.filter((name: unknown): name is string => typeof name === "string")
                     : [];
                 setIssuedCode({ code: data.issuedCode, names });
-                setNotice(`${successText} 새 번호는 아래에서 한 번만 확인할 수 있습니다.`);
+                setNotice(`${successText} 아래에서 번호와 안내문을 복사해주세요.`);
             } else {
                 setNotice(successText);
             }
@@ -162,13 +168,15 @@ export default function ParentCodeAdminPage() {
         if (result) setForm(EMPTY_FORM);
     };
 
-    const reissueCode = (row: ParentCodeRow) =>
-        requestJson(
+    const reissueCode = (row: ParentCodeRow) => {
+        if (!window.confirm(`${row.name} 학부모 인증번호를 재발급할까요?\n기존 번호는 사용할 수 없게 됩니다. 새 번호를 학부모님께 다시 전달해주세요.`)) return;
+        return requestJson(
             "PATCH",
             { name: row.name, school: row.school, grade: row.grade, className: row.className },
             `${row.name} 인증번호를 새로 발급했습니다.`,
             `reissue-${row.name}`,
         );
+    };
 
     const startEdit = (row: ParentCodeRow) => {
         setEditingRow(row);
@@ -224,22 +232,35 @@ export default function ParentCodeAdminPage() {
         );
     };
 
-    const copyGuide = async (row: ParentCodeRow) => {
+    const displayCode = (row: ParentCodeRow) => row.source === "database"
+        ? row.code || (issuedCode?.names.includes(row.name) ? issuedCode.code : "")
+        : "";
+
+    const copyGuide = async (names: string[], code: string) => {
+        if (!/^[0-9]{5}$/.test(code)) return;
         const text = [
             "[코딩쏙 학부모 포털 안내]",
             "",
-            `학생 이름: ${row.name}`,
-            `학부모 인증번호: ${row.code || "관리자에게 문의"}`,
-            "접속 주소: https://www.codingssok.com/parent/feedback",
+            `학생 이름: ${names.join(", ")}`,
+            `학부모 인증번호: ${code}`,
+            "접속 주소: https://www.codingssok.com/parent",
             "",
-            "앱 또는 홈페이지에서 학생 이름과 인증번호를 입력하면 수업 피드백과 학습 현황을 확인할 수 있습니다.",
-        ].join("\n");
+            "1. 휴대폰이나 컴퓨터의 인터넷 브라우저에서 위 주소를 열어주세요. 앱 설치는 필요 없습니다.",
+            "2. 학생 이름과 학부모 인증번호 5자리를 입력해주세요.",
+            names.length > 1 ? "형제·자매는 위에 적힌 학생 중 한 명의 이름과 공통 인증번호로 접속해주세요." : "",
+            "3. 선생님이 공개한 피드백과 아이의 학습 현황을 확인하실 수 있습니다.",
+            "",
+            "학부모 인증번호는 학생 로그인 비밀번호(4자리)와 다릅니다.",
+            "자녀 정보 보호를 위해 인증번호를 다른 분께 공유하지 마시고, 공용 기기에서는 확인 후 로그아웃해주세요.",
+        ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 
+        setGuideText(text);
+        setError("");
         try {
             await navigator.clipboard.writeText(text);
-            setNotice(`${row.name} 안내문을 복사했습니다.`);
+            setNotice(`${names.join(", ")} 안내문을 복사했습니다. 학부모님께 개별 메시지로 전달해주세요.`);
         } catch {
-            setError("클립보드 복사에 실패했습니다.");
+            setError("자동 복사가 되지 않았습니다. 아래 안내문을 길게 누르거나 전체 선택해서 직접 복사해주세요.");
         }
     };
 
@@ -295,15 +316,27 @@ export default function ParentCodeAdminPage() {
                 </div>
             )}
 
+            {displayWarning && <div className="alert warn" role="status">{displayWarning}</div>}
+
             {issuedCode && (
                 <div className="issued-code" role="status">
                     <div>
                         <strong>이번에 발급한 번호 {issuedCode.code}</strong>
-                        <span>{issuedCode.names.join(", ") || "선택한 학생"} · 화면을 벗어나면 다시 볼 수 없습니다.</span>
+                        <span>{issuedCode.names.join(", ") || "선택한 학생"} · 학부모님께 개별적으로 전달해주세요.</span>
                     </div>
                     <button className="outline-btn" onClick={copyIssuedCode}>번호 복사</button>
-                    <button className="outline-btn" onClick={() => setIssuedCode(null)}>확인 완료</button>
+                    <button className="outline-btn" onClick={() => copyGuide(issuedCode.names, issuedCode.code)}>안내문 복사</button>
+                    <button className="outline-btn" onClick={() => { setIssuedCode(null); setGuideText(""); }}>확인 완료</button>
                 </div>
+            )}
+
+            {guideText && (
+                <section className="panel edit-panel" aria-label="학부모 안내문">
+                    <div className="panel-title">학부모님께 보낼 안내문</div>
+                    <textarea aria-label="안내문 내용" value={guideText} readOnly rows={12} onFocus={event => event.currentTarget.select()} />
+                    <p className="hint">인증번호가 포함되어 있습니다. 단체 대화방 대신 해당 학부모님께만 보내주세요.</p>
+                    <button className="outline-btn" onClick={() => setGuideText("")}>안내문 닫기</button>
+                </section>
             )}
 
             {hasReferenceOnlyCodes && canMutate && (
@@ -352,7 +385,7 @@ export default function ParentCodeAdminPage() {
                             취소
                         </button>
                     </div>
-                    <p className="hint">{secureMode ? "보안 저장된 인증번호는 편집 화면에서 노출하지 않습니다. 번호 변경은 목록의 재발급 버튼을 이용해주세요." : "인증번호를 바꾸면 기존 앱 세션은 다음 조회부터 인증이 풀리고, 새 번호로 다시 인증해야 합니다."}</p>
+                    <p className="hint">{secureMode ? "번호 확인과 안내문 복사는 아래 목록에서 할 수 있습니다. 번호 변경은 재발급 버튼을 이용해주세요." : "인증번호를 바꾸면 기존 앱 세션은 다음 조회부터 인증이 풀리고, 새 번호로 다시 인증해야 합니다."}</p>
                 </section>
             )}
 
@@ -434,6 +467,7 @@ export default function ParentCodeAdminPage() {
                     <div>
                         <h2>학부모 인증번호 목록</h2>
                         <p>피드백 row 수 합계 {rows.reduce((sum, row) => sum + (row.feedbackRows || 0), 0)}</p>
+                        {secureMode && <p>관리자는 새로 발급한 번호를 확인할 수 있습니다. 이전 방식으로 저장된 번호는 복원할 수 없어, 번호를 모르시면 재발급이 필요합니다.</p>}
                     </div>
                     <div className="toolbar-actions">
                         {secureMode === false && !loading && (
@@ -484,7 +518,7 @@ export default function ParentCodeAdminPage() {
                                         <td>{row.school || "-"}</td>
                                         <td>{row.grade || "-"}</td>
                                         <td>
-                                            <span className="pin">{row.code || (row.codeIssued ? "안전하게 발급됨" : "미발급")}</span>
+                                            <span className="pin">{displayCode(row) || (row.codeIssued ? "번호 확인 불가" : "미발급")}</span>
                                         </td>
                                         <td>{row.feedbackRows}</td>
                                         <td>
@@ -494,8 +528,8 @@ export default function ParentCodeAdminPage() {
                                         </td>
                                         <td>{formatDate(row.issuedAt)}</td>
                                         <td>
-                                            <button className="mini-btn" onClick={() => copyGuide(row)} disabled={!row.code || row.source !== "database"}>
-                                                복사
+                                            <button className="mini-btn" aria-label={`${row.name} 안내문 복사`} onClick={() => copyGuide([row.name], displayCode(row))} disabled={!displayCode(row)}>
+                                                안내문 복사
                                             </button>
                                         </td>
                                         <td>

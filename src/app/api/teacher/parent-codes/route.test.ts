@@ -192,4 +192,24 @@ describe("parent code administration in fresh database mode", () => {
         expect((await POST(request({ name: "가짜학생", pin: "54321" }))).status).toBe(403);
         expect(from.mock.calls.every(([table]) => table === "profiles")).toBe(true);
     });
+
+    it("reads numbers using only the authenticated actor and filters inactive students", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        mocks.createClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "fake-real-admin" } } }) } });
+        const rpc = vi.fn((name: string) => Promise.resolve({ data: name === "codingssok_list_student_access_code_status"
+            ? ["fake-a", "fake-b"].map(student_id => ({ student_id, parent_access_issued: true }))
+            : ["fake-a", "fake-b"].map(student_id => ({ student_id, code: "01234" })), error: null }));
+        mocks.createAdminClient.mockReturnValue({ rpc, from: vi.fn((table: string) => table === "profiles"
+            ? { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: { role: "admin" }, error: null }) })) })) }
+            : { select: vi.fn(() => ({ order: vi.fn().mockResolvedValue({ data: [
+                { id: "fake-a", name: "가짜활성", status: "active" },
+                { id: "fake-b", name: "가짜비활성", status: "deactivated" },
+            ], error: null }) })) }) });
+        const res = await GET(new NextRequest("https://example.invalid/api/teacher/parent-codes?p_actor_id=spoof"));
+        const body = await res.json();
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Cache-Control")).toBe("no-store");
+        expect(rpc).toHaveBeenCalledWith("codingssok_admin_list_parent_code_display", { p_actor_id: "fake-real-admin" });
+        expect(body.rows.map((row: { code: string }) => row.code)).toEqual(["01234", ""]);
+    });
 });

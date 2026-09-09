@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { generateParentPin, PIN_COURSE } from '@/lib/parent-auth'
 import { callParentPortalEdge } from '@/lib/parent-edge'
+import { loadAdminParentCodeDisplay } from '@/lib/parent-code-display'
 import { REFERENCE_PARENT_CODES, buildReferenceParentCodeRows, findReferenceParentCode } from '@/lib/parent-code-reference'
 import {
     buildParentCodeRows,
@@ -353,13 +354,14 @@ async function loadEdgeResponse(accessToken: string, payload: Record<string, unk
     }
 }
 
-async function loadHashedResponse(adminClient: AdminClient) {
-    const [studentsRes, accessCodeStatuses] = await Promise.all([
+async function loadHashedResponse(adminClient: AdminClient, actor: unknown) {
+    const [studentsRes, accessCodeStatuses, display] = await Promise.all([
         adminClient
             .from('students')
             .select(HASHED_STUDENT_COLUMNS)
             .order('name', { ascending: true }),
         loadHashedStudentAccessCodeStatuses(adminClient),
+        loadAdminParentCodeDisplay(adminClient, actor),
     ])
     if (studentsRes.error) throw new Error(studentsRes.error.message)
 
@@ -372,7 +374,7 @@ async function loadHashedResponse(adminClient: AdminClient) {
             studentId: student.id,
             authUserId: student.auth_user_id,
             name: student.name,
-            code: '',
+            code: codeUsable ? display.codes.get(student.id) || '' : '',
             codeIssued,
             feedbackRows: 0,
             issuedAt: codeIssued ? student.updated_at : null,
@@ -390,7 +392,7 @@ async function loadHashedResponse(adminClient: AdminClient) {
         canMutate: true,
         secureMode: true,
         rows,
-        warning: null,
+        warning: display.warning,
     }
 }
 
@@ -456,7 +458,7 @@ export async function GET(request: NextRequest) {
                     { status: 503 },
                 )
             }
-            return NextResponse.json(await loadHashedResponse(context.adminClient), { headers: NO_STORE_HEADERS })
+            return NextResponse.json(await loadHashedResponse(context.adminClient, context.user), { headers: NO_STORE_HEADERS })
         }
         if (hasEdgeAdmin(context)) return NextResponse.json(await loadEdgeResponse(context.accessToken))
         return NextResponse.json(hasAdminClient(context)
@@ -505,7 +507,7 @@ export async function POST(request: NextRequest) {
                 className,
             })
             return NextResponse.json({
-                ...await loadHashedResponse(context.adminClient),
+                ...await loadHashedResponse(context.adminClient, context.user),
                 issuedCode: pin || null,
                 issuedStudentNames: pin ? [name] : [],
             }, { headers: NO_STORE_HEADERS })
@@ -591,7 +593,7 @@ export async function PATCH(request: NextRequest) {
                     await upsertHashedParentCode({ adminClient: context.adminClient, name, pin })
                 }
                 return NextResponse.json({
-                    ...await loadHashedResponse(context.adminClient),
+                    ...await loadHashedResponse(context.adminClient, context.user),
                     issuedCode: pin,
                     issuedStudentNames: names,
                 }, { headers: NO_STORE_HEADERS })
@@ -604,7 +606,7 @@ export async function PATCH(request: NextRequest) {
             const className = typeof body?.className === 'string' ? body.className.trim().slice(0, 60) : ''
             await upsertHashedParentCode({ adminClient: context.adminClient, name, pin, school, grade, className })
             return NextResponse.json({
-                ...await loadHashedResponse(context.adminClient),
+                ...await loadHashedResponse(context.adminClient, context.user),
                 issuedCode: pin,
                 issuedStudentNames: [name],
             }, { headers: NO_STORE_HEADERS })
@@ -720,7 +722,7 @@ export async function DELETE(request: NextRequest) {
                 revokeHashedStudentAccessCode(context.adminClient, { studentId: existing.id, purpose: 'parent_access' }),
                 revokeHashedStudentAccessCode(context.adminClient, { studentId: existing.id, purpose: 'student_login' }),
             ])
-            return NextResponse.json(await loadHashedResponse(context.adminClient), { headers: NO_STORE_HEADERS })
+            return NextResponse.json(await loadHashedResponse(context.adminClient, context.user), { headers: NO_STORE_HEADERS })
         }
 
         if (hasEdgeAdmin(context)) {
