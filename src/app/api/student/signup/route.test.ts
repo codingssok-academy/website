@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: mocks.createAdminClient,
 }));
+vi.mock("@/lib/rate-limit", () => ({ rateLimit: vi.fn().mockResolvedValue({ success: true }) }));
 
 import { POST } from "./route";
 
@@ -215,6 +216,10 @@ describe("student signup route", () => {
 
     expect(response.status).toBe(200);
     expect(body.accountRole).toBe("student");
+    // The teacher's active roster + issued parent code is the existing pre-approval flow.
+    expect(profileUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      id: authUserId, role: "student", approval_status: "approved",
+    }), { onConflict: "id" });
     expect(rpc).toHaveBeenNthCalledWith(1, "codingssok_verify_student_access_code", {
       p_student_name: "테스트학생",
       p_purpose: "parent_access",
@@ -229,5 +234,41 @@ describe("student signup route", () => {
     expect(updatePayload).not.toHaveProperty("pin");
     expect(updatePayload).not.toHaveProperty("login_pin");
     expect(adminClient.from).not.toHaveBeenCalledWith("study_progress");
+  });
+
+  it.each(["admin", "teacher"])("fresh signup cannot overwrite an existing approved %s account", async role => {
+    vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
+    const studentId = "11111111-1111-4111-8111-111111111111";
+    const authUserId = "22222222-2222-4222-8222-222222222222";
+    const student = { id: studentId, name: "가짜관리자", status: "active", auth_user_id: authUserId };
+    const createUser = vi.fn();
+    const updateUserById = vi.fn();
+    const upsert = vi.fn();
+    const update = vi.fn();
+    const rpc = vi.fn().mockResolvedValue({ data: [{ student_id: studentId, auth_user_id: authUserId, student_status: "active" }], error: null });
+    mocks.createAdminClient.mockReturnValue({
+      rpc,
+      auth: { admin: { createUser, updateUserById } },
+      from: vi.fn((table: string) => {
+        if (table === "students") return { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: student, error: null }) })) })), update };
+        return {
+          upsert,
+          select: vi.fn((columns: string) => ({
+            eq: vi.fn(() => columns === "id"
+              ? { limit: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: { id: authUserId }, error: null }) })) }
+              : { maybeSingle: vi.fn().mockResolvedValue({ data: { role, approval_status: "approved" }, error: null }) }),
+          })),
+        };
+      }),
+    });
+
+    const response = await POST(signupRequest({ name: student.name, parentCode: "54321", pin: "2468" }));
+
+    expect(response.status).toBe(500);
+    expect(createUser).not.toHaveBeenCalled();
+    expect(updateUserById).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 });

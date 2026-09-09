@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { teacherFeedbackSchema } from '@/lib/validation'
 import { deliverParentFeedbackNotification } from '@/lib/parent-notifications'
 import { sendPushToStudent } from '@/lib/web-push'
+import { usesHashedStudentAccessCodes } from '@/lib/student-access-codes'
 
 type DeliverySummary = {
     status: string
@@ -56,6 +57,15 @@ export async function POST(request: NextRequest) {
 
         if (teacherProfile?.role !== 'teacher' && teacherProfile?.role !== 'admin') {
             return NextResponse.json({ success: false, error: '선생님 권한이 필요합니다.' }, { status: 403 })
+        }
+
+        if (usesHashedStudentAccessCodes()) {
+            return NextResponse.json({
+                success: false,
+                source: 'website',
+                error: '새 운영 환경의 피드백은 성장관리에서 작성해주세요.',
+                feedbackPath: '/teacher/admin/growth',
+            }, { status: 409, headers: { 'Cache-Control': 'no-store' } })
         }
 
         const teacherName =

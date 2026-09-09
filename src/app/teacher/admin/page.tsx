@@ -45,12 +45,13 @@ export default function ParentCodeAdminPage() {
     const [editForm, setEditForm] = useState<FormState>(EMPTY_FORM);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
-    const [canMutate, setCanMutate] = useState(true);
-    const [secureMode, setSecureMode] = useState(false);
+    const [canMutate, setCanMutate] = useState(false);
+    const [secureMode, setSecureMode] = useState<boolean | null>(null);
     const [issuedCode, setIssuedCode] = useState<{ code: string; names: string[] } | null>(null);
 
     const loadRows = async () => {
         setLoading(true);
+        setCanMutate(false);
         setError("");
         setIssuedCode(null);
         try {
@@ -277,6 +278,16 @@ export default function ParentCodeAdminPage() {
                 <StatCard icon={Network} label={secureMode ? "보안 저장 방식" : "형제/자매 묶음"} value={secureMode ? "사용" : String(stats.siblingGroups)} />
             </section>
 
+            <section className="panel edit-panel" aria-label="학생 등록 안내">
+                <div className="panel-title">학생 등록 순서</div>
+                <p className="hint">
+                    이 화면에서는 학생 명부와 학부모 인증번호를 등록합니다. 명부 등록만으로 학생 로그인이 완료되지는 않습니다.
+                    학생은 로그인 화면의 회원가입에서 학생 이름, 학부모 인증번호 5자리, 사용할 비밀번호 4자리를 입력해야 합니다.
+                    학부모 인증번호와 학생 로그인 비밀번호는 서로 다른 번호입니다.
+                </p>
+                <a className="ghost-link" href="/login">학생 회원가입 화면</a>
+            </section>
+
             {(error || notice) && (
                 <div className={error ? "alert error" : "alert ok"}>
                     {error ? <AlertCircle size={17} strokeWidth={2.5} /> : <CheckCircle size={17} strokeWidth={2.5} />}
@@ -425,7 +436,7 @@ export default function ParentCodeAdminPage() {
                         <p>피드백 row 수 합계 {rows.reduce((sum, row) => sum + (row.feedbackRows || 0), 0)}</p>
                     </div>
                     <div className="toolbar-actions">
-                        {!secureMode && (
+                        {secureMode === false && !loading && (
                             <button className="outline-btn" onClick={seedBaseline} disabled={!canMutate || saving === "seed"}>
                                 <Database size={16} strokeWidth={2.4} />
                                 기준표 전체 활성화

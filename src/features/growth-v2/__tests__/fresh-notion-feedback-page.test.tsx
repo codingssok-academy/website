@@ -54,6 +54,22 @@ describe("existing parent page displays fresh feedback responses", () => {
         expect(screen.queryByText("서비스 일시 중단")).not.toBeInTheDocument();
     });
 
+    it("reuses existing cards for native monthly feedback with accurate public labels", async () => {
+        fetchMock.mockResolvedValue(Response.json({ found: true, source: "native-growth", totalFeedbacks: 1, feedbacks: [{
+            id: "fake-native-record", date: "2026-09-01", studentName: "가짜학생", status: "완료", source: "native-growth",
+            contentLearned: "가짜 홈페이지 수업", homework: "가짜 다음 목표", attitude: "", understanding: "가짜 강점", notes: "가짜 학부모 안내", files: [],
+        }] }));
+        render(<ParentFeedbackPage />);
+        expect(await screen.findByText("2026년 9월 성장 기록")).toBeInTheDocument();
+        expect(screen.getByText("다음 수업 목표")).toBeInTheDocument();
+        expect(screen.getByText("잘하고 있는 점")).toBeInTheDocument();
+        expect(screen.getByText("선생님 이야기")).toBeInTheDocument();
+        expect(screen.queryByText("과제")).not.toBeInTheDocument();
+        expect(screen.queryByText("특이사항")).not.toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "현황의 아이 결과물" })).toHaveAttribute("href", "/parent/dashboard");
+        expect(document.querySelector("iframe")).toBeNull();
+    });
+
     it("uses local SVG icons, preserves a one-line badge and toggles accessibly", async () => {
         fetchMock.mockResolvedValue(Response.json({ found: true, totalFeedbacks: 1, feedbacks: [{
             id: "fake-layout", date: "2026-09-08", studentName: "가짜학생", status: "완료",

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdminClient }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
 
-import { POST } from "./route";
+import { DELETE, GET, POST } from "./route";
 
 function request(body: unknown) {
     return new NextRequest("https://www.codingssok.com/api/teacher/parent-codes", {
@@ -93,5 +93,103 @@ describe("parent code administration in fresh database mode", () => {
             p_purpose: "parent_access",
             p_code: "54321",
         });
+    });
+
+    it("returns an empty fresh roster without loading the legacy reference list", async () => {
+        const select = vi.fn(() => ({ order: vi.fn().mockResolvedValue({ data: [], error: null }) }));
+        const from = vi.fn(() => ({ select }));
+        const rpc = vi.fn().mockResolvedValue({ data: [], error: null });
+        mocks.createAdminClient.mockReturnValue({ from, rpc });
+
+        const response = await GET(new NextRequest("http://localhost:3000/api/teacher/parent-codes"));
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ success: true, secureMode: true, rows: [] });
+        expect(from).toHaveBeenCalledTimes(1);
+        expect(from).toHaveBeenCalledWith("students");
+        expect(select).toHaveBeenCalledWith(expect.not.stringMatching(/\bpin\b/));
+    });
+
+    it("rejects legacy baseline seeding without any data writes in fresh mode", async () => {
+        const from = vi.fn();
+        const rpc = vi.fn();
+        mocks.createAdminClient.mockReturnValue({ from, rpc });
+
+        const response = await POST(request({ action: "seedBaseline" }));
+
+        expect(response.status).toBe(400);
+        expect(from).not.toHaveBeenCalled();
+        expect(rpc).not.toHaveBeenCalled();
+    });
+
+    it("inserts a new roster student and only issues the parent code, without creating a login account", async () => {
+        const studentId = "11111111-1111-4111-8111-111111111111";
+        const student = { id: studentId, name: "가짜새학생", status: "active", auth_user_id: null, profile_id: null };
+        const insert = vi.fn((payload: Record<string, unknown>) => {
+            expect(payload).toBeDefined();
+            return { select: vi.fn(() => ({ single: vi.fn().mockResolvedValue({ data: student, error: null }) })) };
+        });
+        const select = vi.fn()
+            .mockResolvedValueOnce({ data: [], error: null })
+            .mockReturnValueOnce({ order: vi.fn().mockResolvedValue({ data: [student], error: null }) });
+        const from = vi.fn((table: string) => {
+            expect(table).toBe("students");
+            return { select, insert };
+        });
+        const rpc = vi.fn().mockResolvedValue({ data: [], error: null });
+        mocks.createAdminClient.mockReturnValue({ from, rpc });
+
+        const response = await POST(request({ name: student.name, pin: "54321" }));
+
+        expect(response.status).toBe(200);
+        expect(insert).toHaveBeenCalledWith(expect.objectContaining({ name: student.name, status: "active" }));
+        expect(insert.mock.calls[0][0]).not.toHaveProperty("auth_user_id");
+        expect(insert.mock.calls[0][0]).not.toHaveProperty("pin");
+        expect(from.mock.calls.every(([table]) => table === "students")).toBe(true);
+        expect(rpc).toHaveBeenCalledWith("codingssok_issue_student_access_code", {
+            p_student_id: studentId, p_purpose: "parent_access", p_code: "54321",
+        });
+        expect((await response.json()).rows[0].linked).toBe(false);
+    });
+
+    it.each(["admin", "teacher"])("protects a linked %s account from roster deletion", async role => {
+        const authUserId = "22222222-2222-4222-8222-222222222222";
+        const student = { id: "11111111-1111-4111-8111-111111111111", name: "가짜관리자", auth_user_id: authUserId, profile_id: authUserId };
+        const update = vi.fn();
+        const rpc = vi.fn();
+        const profileIds = vi.fn().mockResolvedValue({ data: [{ role }], error: null });
+        mocks.createAdminClient.mockReturnValue({
+            rpc,
+            from: vi.fn((table: string) => table === "students"
+                ? { select: vi.fn().mockResolvedValue({ data: [student], error: null }), update }
+                : { select: vi.fn(() => ({ in: profileIds })) }),
+        });
+
+        const response = await DELETE(request({ name: student.name }));
+
+        expect(response.status).toBe(400);
+        expect(profileIds).toHaveBeenCalledWith("id", [authUserId]);
+        expect(update).not.toHaveBeenCalled();
+        expect(rpc).not.toHaveBeenCalled();
+    });
+
+    it("refuses unauthenticated writes in production", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        const from = vi.fn();
+        mocks.createAdminClient.mockReturnValue({ from });
+        expect((await POST(request({ name: "가짜학생", pin: "54321" }))).status).toBe(401);
+        expect(from).not.toHaveBeenCalled();
+    });
+
+    it("does not grant management access from a student name in fresh mode", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        mocks.createClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "fake-student" } } }) } });
+        const from = vi.fn((table: string) => {
+            expect(table).toBe("profiles");
+            return { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: { role: "student" }, error: null }) })) })) };
+        });
+        mocks.createAdminClient.mockReturnValue({ from });
+        expect((await POST(request({ name: "가짜학생", pin: "54321" }))).status).toBe(403);
+        expect(from.mock.calls.every(([table]) => table === "profiles")).toBe(true);
     });
 });

@@ -8,6 +8,7 @@
 
 import { NextResponse } from "next/server";
 import { createClient as createServerSupabase } from "@/lib/supabase/server";
+import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -42,6 +43,15 @@ export async function GET() {
         .maybeSingle();
     if (profile?.role !== "teacher" && profile?.role !== "admin") {
         return NextResponse.json({ error: "권한이 없습니다." }, { status: 403 });
+    }
+
+    if (usesHashedStudentAccessCodes()) {
+        return NextResponse.json({
+            homeworks: [],
+            source: "website",
+            message: "새 운영 환경에서는 Notion 과제를 가져오지 않습니다. 피드백은 홈페이지 성장관리에서 작성해주세요.",
+            feedbackPath: "/teacher/admin/growth",
+        }, { headers: NO_STORE_HEADERS });
     }
 
     if (!NOTION_KEY || !FEEDBACK_DB) {

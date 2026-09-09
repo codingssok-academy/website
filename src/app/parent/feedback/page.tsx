@@ -6,6 +6,7 @@ import { useState, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { BookOpen, CalendarDays, ChevronDown, ClipboardList, ExternalLink, FileText, Info, SearchX, Smile, TrendingUp, type LucideIcon } from "lucide-react";
 import { isProtectedFeedbackPdfLink } from "@/features/growth-v2/parent/feedback-pdf-link";
+import Link from "next/link";
 import {
     clearParentClientAuth,
     PARENT_STUDENT_KEY,
@@ -24,6 +25,7 @@ interface Feedback {
     id: string;
     date: string | null;
     status: string;
+    source?: "native-growth";
     studentName: string;
     contentLearned: string;
     homework: string;
@@ -35,6 +37,7 @@ interface Feedback {
 
 interface LookupResult {
     found: boolean;
+    source?: "native-growth";
     message?: string;
     studentName?: string;
     totalFeedbacks?: number;
@@ -142,7 +145,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                     </div>
                     <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
-                            {fb.date ?? "날짜 미지정"}
+                            {fb.source === "native-growth" && fb.date ? `${fb.date.slice(0, 4)}년 ${Number(fb.date.slice(5, 7))}월 성장 기록` : fb.date ?? "날짜 미지정"}
                         </div>
                         {fb.contentLearned && (
                             <div
@@ -216,7 +219,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             {fb.homework && (
                                 <FeedbackSection
                                     icon={ClipboardList}
-                                    title="과제"
+                                    title={fb.source === "native-growth" ? "다음 수업 목표" : "과제"}
                                     content={fb.homework}
                                     color="#ea580c"
                                     bg="#fff7ed"
@@ -234,7 +237,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             {fb.understanding && (
                                 <FeedbackSection
                                     icon={TrendingUp}
-                                    title="이해도 및 성취도"
+                                    title={fb.source === "native-growth" ? "잘하고 있는 점" : "이해도 및 성취도"}
                                     content={fb.understanding}
                                     color="#2563eb"
                                     bg="#eff6ff"
@@ -243,7 +246,7 @@ function FeedbackCard({ fb, index }: { fb: Feedback; index: number }) {
                             {fb.notes && (
                                 <FeedbackSection
                                     icon={Info}
-                                    title="특이사항"
+                                    title={fb.source === "native-growth" ? "선생님 이야기" : "특이사항"}
                                     content={fb.notes}
                                     color="#64748b"
                                     bg="#f8fafc"
@@ -433,6 +436,12 @@ export default function ParentFeedbackPage() {
                     </div>
                 </div>
             </div>
+
+            {!loading && result?.source === "native-growth" && (
+                <p style={{ margin: "0 0 16px", fontSize: 12, lineHeight: 1.7, color: "#64748b" }}>
+                    선생님이 홈페이지에서 완료하여 공개한 기록입니다. 공개된 파일과 PDF는 <Link href="/parent/dashboard" style={{ color: "#2563eb", fontWeight: 700 }}>현황의 아이 결과물</Link>에서 확인해주세요.
+                </p>
+            )}
 
             {allowedNames.length > 1 && (
                 <div

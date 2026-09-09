@@ -21,6 +21,9 @@ describe("built PDF route config header precedence", () => {
         const general = rules.find(rule => rule.source === "/(.*)")!;
         expect(general.headers).toContainEqual({ key: "Referrer-Policy", value: "strict-origin-when-cross-origin" });
         const strictRules = rules.filter(rule => rule.headers.some(header => header.key === "Referrer-Policy" && header.value === "no-referrer"));
-        expect(strictRules.map(rule => rule.source)).toEqual(["/api/parent/feedback-pdf"]);
+        expect(strictRules.map(rule => rule.source)).toEqual([
+            "/api/parent/feedback-pdf",
+            "/api/growth-v2/course-materials",
+        ]);
     });
 });

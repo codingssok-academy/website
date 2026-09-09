@@ -2,7 +2,7 @@
 /**
  * /api/parent/lookup?name=학생이름
  *
- * 노션 피드백 DB에서 해당 학생의 피드백을 가져온다.
+ * 새 DB는 홈페이지에서 공개한 성장 기록, 기존 모드는 노션 피드백을 가져온다.
  * 인증된 학부모의 자녀 접근 권한 또는 교사/관리자 권한을 확인한 후 조회한다.
  * 상세 내용은 제한된 동시 요청과 timeout을 사용한다.
  */
@@ -18,7 +18,7 @@ import { canParentSessionReadStudent } from "@/lib/parent-session-access";
 import { getNotionFeedbackHeaders, queryNotionFeedbackPagesByStudent } from "@/lib/notion-feedback";
 import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
 import { resolveNotionFeedbackConnection } from "@/features/growth-v2/parent/notion-feedback-config";
-import { freshNotionFeedbackResponse } from "@/features/growth-v2/parent/fresh-notion-response";
+import { nativeParentFeedbackResponse } from "@/features/growth-v2/parent/native-feedback-response";
 
 const DETAIL_CONCURRENCY = 5;
 
@@ -188,13 +188,15 @@ async function getPageContent(pageId: string, headers: HeadersInit): Promise<Pag
 }
 
 export async function GET(req: NextRequest) {
+    const freshMode = usesHashedStudentAccessCodes();
+    const headers = freshMode ? { "Cache-Control": "no-store" } : undefined;
     const name = req.nextUrl.searchParams.get("name")?.trim();
 
     if (!name || name.length < 2) {
-        return NextResponse.json({ error: "학생 이름을 입력해주세요 (2글자 이상)" }, { status: 400 });
+        return NextResponse.json({ error: "학생 이름을 입력해주세요 (2글자 이상)" }, { status: 400, headers });
     }
     if (name.length > 20 || /[<>"';&\\]/.test(name)) {
-        return NextResponse.json({ error: "잘못된 입력" }, { status: 400 });
+        return NextResponse.json({ error: "잘못된 입력" }, { status: 400, headers });
     }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
@@ -202,11 +204,11 @@ export async function GET(req: NextRequest) {
         const { rateLimit } = await import("@/lib/rate-limit");
         const { success } = await rateLimit(`parent-lookup:${ip}`, { maxRequests: 30, windowMs: 60_000 });
         if (!success) {
-            return NextResponse.json({ error: "요청이 너무 많습니다" }, { status: 429 });
+            return NextResponse.json({ error: "요청이 너무 많습니다" }, { status: 429, headers });
         }
     } catch { /* Redis 없어도 동작 */ }
 
-    if (usesHashedStudentAccessCodes()) return freshNotionFeedbackResponse(req, name);
+    if (freshMode) return nativeParentFeedbackResponse(req, name);
 
     const authorized = await canReadStudentFeedback(req, name);
     if (!authorized) {

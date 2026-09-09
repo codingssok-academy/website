@@ -697,6 +697,20 @@ export async function DELETE(request: NextRequest) {
             if (!existing) {
                 return NextResponse.json({ success: false, error: '학생을 찾지 못했습니다.' }, { status: 404 })
             }
+            const linkedProfileIds = [...new Set([existing.auth_user_id, existing.profile_id].filter((id): id is string => Boolean(id)))]
+            if (linkedProfileIds.length > 0) {
+                const { data: profiles, error: profileError } = await context.adminClient
+                    .from('profiles')
+                    .select('role')
+                    .in('id', linkedProfileIds)
+                if (profileError) throw new Error('연결된 계정 권한을 확인하지 못했습니다.')
+                if ((profiles || []).some(profile => profile.role === 'admin' || profile.role === 'teacher')) {
+                    return NextResponse.json(
+                        { success: false, error: '관리자와 교사 계정은 학생 명부에서 삭제할 수 없습니다.' },
+                        { status: 400 },
+                    )
+                }
+            }
             const { error: updateError } = await context.adminClient
                 .from('students')
                 .update({ status: 'deactivated', updated_at: new Date().toISOString() })

@@ -20,14 +20,38 @@ const publishable = process.env.FRESH_TEST_PUBLISHABLE_KEY;
 assert(publishable?.startsWith('sb_publishable_'));
 for (const f of ['.env', '.env.local', '.env.development', '.env.development.local']) assert(!existsSync(f), 'Environment files refused');
 let authId;
+let teacherId;
+const teacherEmail = `fake-native-${id}@example.invalid`;
+const teacherPassword = randomUUID() + randomUUID();
 let calls = 0;
 const admin = createClient(origin, key, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: (input, options = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url ?? input);
     assert.equal(url.origin, origin);
-    assert(++calls < 50, 'Request cap');
+    assert(++calls < 80, 'Request cap');
     if (url.pathname === '/rest/v1/students' && options.method !== 'POST') assert.equal(url.searchParams.get('id'), `eq.${id}`);
-    if (options.method === 'DELETE') assert(url.pathname === '/rest/v1/students' || (authId && url.pathname === `/auth/v1/admin/users/${authId}`), 'Unsafe delete');
-    assert(url.pathname === '/rest/v1/students' || url.pathname === '/rest/v1/rpc/codingssok_issue_student_access_code' || (authId && url.pathname === `/auth/v1/admin/users/${authId}`), 'Unexpected endpoint');
+    const ownedAuthPath = [authId, teacherId].filter(Boolean).some(value => url.pathname === `/auth/v1/admin/users/${value}`);
+    if (options.method === 'DELETE') assert(url.pathname === '/rest/v1/students' || ownedAuthPath, 'Unsafe delete');
+    if (url.pathname === '/auth/v1/admin/users') {
+        assert.equal(options.method, 'POST');
+        const payload = JSON.parse(options.body);
+        assert.equal(payload.email, teacherEmail);
+        assert.equal(payload.app_metadata.role, 'teacher');
+    }
+    if (url.pathname === '/rest/v1/teacher_student_assignments') {
+        assert.equal(options.method, 'POST');
+        const payload = JSON.parse(options.body);
+        assert.equal(payload.student_id, id);
+        assert.equal(payload.teacher_id, teacherId);
+    }
+    if (url.pathname === '/rest/v1/profiles') {
+        assert(teacherId);
+        assert.equal(url.searchParams.get('id'), `eq.${teacherId}`);
+        assert(['GET', 'PATCH'].includes(options.method || 'GET'));
+        if (options.method === 'PATCH') assert.deepEqual(JSON.parse(options.body), { role: 'teacher', approval_status: 'approved' });
+    }
+    assert(url.pathname === '/rest/v1/students' || url.pathname === '/rest/v1/rpc/codingssok_issue_student_access_code'
+        || url.pathname === '/auth/v1/admin/users' || url.pathname === '/rest/v1/teacher_student_assignments' || url.pathname === '/rest/v1/profiles'
+        || ownedAuthPath, 'Unexpected endpoint');
     return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(20000) });
 } } });
 async function ok(operation) { const { data, error } = await operation; if (error) throw new Error(`DB operation failed: ${error.code || error.status || 'unknown'}`); return data; }
@@ -51,11 +75,14 @@ try {
     async function http(path, { method = 'GET', body, cookie } = {}) {
         const url = new URL(path, base);
         assert.equal(url.origin, base);
-        assert(++httpCalls < 30, 'HTTP request cap');
-        assert(['/api/student/signup', '/api/student/login', '/api/parent/auth', '/api/parent/v2/dashboard', '/api/xp'].includes(url.pathname), 'Unexpected HTTP endpoint');
-        if (url.pathname === '/api/parent/v2/dashboard') {
+        assert(++httpCalls < 45, 'HTTP request cap');
+        assert(['/api/student/signup', '/api/student/login', '/api/parent/auth', '/api/parent/v2/dashboard', '/api/parent/lookup', '/api/teacher/growth-management', '/api/xp'].includes(url.pathname), 'Unexpected HTTP endpoint');
+        if (['/api/parent/v2/dashboard', '/api/parent/lookup'].includes(url.pathname)) {
             assert.equal(method, 'GET');
             assert([name, otherName].includes(url.searchParams.get('name')), 'Unexpected child lookup');
+        } else if (url.pathname === '/api/teacher/growth-management') {
+            assert(['POST', 'PATCH'].includes(method));
+            assert.equal(body.studentId, id);
         } else assert.equal(method, 'POST');
         const response = await fetch(url, {
             method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
@@ -181,6 +208,80 @@ try {
     assert(!otherChild.body.student && !otherChild.body.courses, 'Other child data must not be returned');
     console.log('PASS: unsigned and other-child dashboard requests denied without creating another student');
 
+    // A separate, run-owned teacher exercises the real RLS/RPC writer. No real
+    // administrator login, server-key write to growth records, or Notion access.
+    const teacher = await ok(admin.auth.admin.createUser({
+        email: teacherEmail, password: teacherPassword, email_confirm: true,
+        app_metadata: { role: 'teacher' }, user_metadata: { name: '가짜피드백교사' },
+    }));
+    teacherId = teacher.user.id;
+    const teacherProfile = await ok(admin.from('profiles').select('role,approval_status').eq('id', teacherId).single());
+    console.log(`Fake teacher provisioning: initial role=${teacherProfile.role}, status=${teacherProfile.approval_status}`);
+    // Provision the run-owned teacher explicitly, as the owner-setup flow does.
+    // The real teacher writer below still runs with an authenticated user token.
+    await ok(admin.from('profiles').update({ role: 'teacher', approval_status: 'approved' }).eq('id', teacherId));
+    await ok(admin.from('teacher_student_assignments').insert({ teacher_id: teacherId, student_id: id, status: 'active' }));
+    const teacherCookies = new Map();
+    const teacherClient = createServerClient(origin, publishable, {
+        auth: { autoRefreshToken: false },
+        cookies: {
+            getAll: () => [...teacherCookies].map(([name, value]) => ({ name, value })),
+            setAll: values => { for (const value of values) teacherCookies.set(value.name, value.value); },
+        },
+        global: { fetch: (input, options = {}) => {
+            const url = new URL(typeof input === 'string' ? input : input.url ?? input);
+            assert.equal(url.origin, origin);
+            assert.equal(url.pathname, '/auth/v1/token');
+            assert.equal(url.searchParams.get('grant_type'), 'password');
+            assert.equal(options.method, 'POST');
+            assert.equal(JSON.parse(options.body).email, teacherEmail);
+            assert(++calls < 80, 'Request cap');
+            return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(20000) });
+        } },
+    });
+    const teacherSession = await teacherClient.auth.signInWithPassword({ email: teacherEmail, password: teacherPassword });
+    assert(!teacherSession.error && teacherSession.data.user?.id === teacherId, 'Fake teacher login failed');
+    const teacherCookie = [...teacherCookies].map(([key, value]) => `${key}=${value}`).join('; ');
+    assert(teacherCookie);
+    const feedbackBody = {
+        studentId: id, currentClass: '가짜시험반', classProgress: '가짜 반복문 수업',
+        strengths: '가짜 잘한 점', currentGoal: '가짜 다음 수업 목표',
+        parentFeedbackDraft: '가짜 학부모 전달 내용', teacherMemo: `PRIVATE-ONLY-${id}`,
+        weaknesses: `INTERNAL-IMPROVEMENT-${id}`, autoSave: true,
+    };
+    const draft = await http('/api/teacher/growth-management', { method: 'POST', cookie: teacherCookie, body: feedbackBody });
+    assert.equal(draft.status, 200, 'Teacher draft HTTP failure');
+    assert.equal(draft.body.success, true);
+    const entryId = draft.body.record?.id;
+    assert(entryId);
+    const feedbackPath = '/api/parent/lookup?name=' + encodeURIComponent(name);
+    const hiddenDraft = await http(feedbackPath, { cookie: parentCookie });
+    assert.equal(hiddenDraft.status, 200);
+    assert.equal(hiddenDraft.body.found, false, 'Draft leaked to parent');
+    const publish = await http('/api/teacher/growth-management', { method: 'PATCH', cookie: teacherCookie,
+        body: { ...feedbackBody, entryId, autoSave: false, recordStatus: '완료' } });
+    assert.equal(publish.status, 200, 'Teacher publish HTTP failure');
+    const visible = await http(feedbackPath, { cookie: parentCookie });
+    assert.equal(visible.status, 200);
+    assert.equal(visible.headers.get('cache-control'), 'no-store');
+    assert.equal(visible.body.found, true);
+    assert.equal(visible.body.feedbacks.length, 1);
+    assert.equal(visible.body.feedbacks[0].id, entryId);
+    const publicBody = JSON.stringify(visible.body);
+    assert(publicBody.includes(feedbackBody.classProgress));
+    assert(publicBody.includes(feedbackBody.parentFeedbackDraft));
+    assert(!publicBody.includes(feedbackBody.teacherMemo));
+    assert(!publicBody.includes(feedbackBody.weaknesses));
+    assert.equal((await http(feedbackPath)).status, 403);
+    assert.equal((await http('/api/parent/lookup?name=' + encodeURIComponent(otherName), { cookie: parentCookie })).status, 403);
+    const unpublish = await http('/api/teacher/growth-management', { method: 'PATCH', cookie: teacherCookie,
+        body: { ...feedbackBody, entryId, recordStatus: '초안' } });
+    assert.equal(unpublish.status, 200, 'Teacher unpublish HTTP failure');
+    const withdrawn = await http(feedbackPath, { cookie: parentCookie });
+    assert.equal(withdrawn.status, 200);
+    assert.equal(withdrawn.body.found, false, 'Withdrawn feedback leaked to parent');
+    console.log('PASS: teacher HTTP draft -> publish -> parent feedback -> unpublish; private notes and other-child access blocked; no Notion');
+
     assert.equal((await post('login', { name, pin: '0000' })).status, 401);
     await ok(admin.from('students').update({ status: 'deactivated' }).eq('id', id));
     const disabled = await post('login', { name, pin: '2468' });
@@ -200,8 +301,13 @@ finally {
             const removedAuth = await admin.auth.admin.getUserById(authId);
             assert(!removedAuth.data.user && removedAuth.error?.status === 404, 'Auth cleanup not confirmed');
         }
+        if (teacherId) {
+            await ok(admin.auth.admin.deleteUser(teacherId));
+            const removedTeacher = await admin.auth.admin.getUserById(teacherId);
+            assert(!removedTeacher.data.user && removedTeacher.error?.status === 404, 'Teacher cleanup not confirmed');
+        }
         assert.equal((await ok(admin.from('students').select('id').eq('id', id))).length, 0);
-        console.log('CLEANUP PASS: run-owned fake student and linked auth account removed');
+        console.log('CLEANUP PASS: run-owned fake student and student/teacher auth accounts removed');
     } catch { failure = 'Cleanup not confirmed'; }
 }
 key = '';
