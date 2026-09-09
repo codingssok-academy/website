@@ -28,6 +28,25 @@ describe("student signup route", () => {
     vi.unstubAllEnvs();
   });
 
+  it("새 DB 인증번호 조회 오류를 안전한 응답으로 처리한다", async () => {
+    vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
+    mocks.createAdminClient.mockReturnValue({ rpc: vi.fn().mockRejectedValue(new Error("private database detail")) });
+    const response = await POST(signupRequest({ name: "가짜학생", parentCode: "12345", pin: "2468" }));
+    expect(response.status).toBe(500);
+    const body = await response.json();
+    expect(body.success).toBe(false);
+    expect(body.error).not.toContain("private database detail");
+  });
+
+  it("잘못된 학부모 번호로는 계정을 생성하지 않는다", async () => {
+    vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
+    const from = vi.fn();
+    mocks.createAdminClient.mockReturnValue({ rpc: vi.fn().mockResolvedValue({ data: [], error: null }), from });
+    const response = await POST(signupRequest({ name: "가짜학생", parentCode: "12345", pin: "2468" }));
+    expect(response.status).toBe(401);
+    expect(from).not.toHaveBeenCalled();
+  });
+
   it("가입 전 학생 ID에 발급된 학부모 인증번호로 회원가입한다", async () => {
     const studentId = "11111111-1111-4111-8111-111111111111";
     const authUserId = "22222222-2222-4222-8222-222222222222";

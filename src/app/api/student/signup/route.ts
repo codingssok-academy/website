@@ -343,7 +343,7 @@ export async function POST(request: NextRequest) {
         }
 
         if (usesHashedStudentAccessCodes()) {
-            return signupWithHashedAccessCodes({
+            return await signupWithHashedAccessCodes({
                 adminClient,
                 name,
                 parentCode,
@@ -463,7 +463,9 @@ export async function POST(request: NextRequest) {
         }
     } catch (error) {
         return NextResponse.json(
-            { success: false, error: error instanceof Error ? error.message : "회원가입 처리 중 오류가 발생했습니다." },
+            { success: false, error: usesHashedStudentAccessCodes()
+                ? "회원가입 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요."
+                : error instanceof Error ? error.message : "회원가입 처리 중 오류가 발생했습니다." },
             { status: 500 },
         );
     }
