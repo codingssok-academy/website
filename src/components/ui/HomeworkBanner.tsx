@@ -7,27 +7,29 @@
  * 클릭 시 숙제 목록으로 이동.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
+import { useAuth } from "@/contexts/AuthContext";
+import { useStudentHomework } from "@/features/growth-v2/homework/useStudentHomework";
 
 interface Props {
     userName?: string;
 }
 
 export default function HomeworkBanner({ userName }: Props) {
-    const [count, setCount] = useState(0);
-    const [dismissed, setDismissed] = useState(false);
+    const { user, loading: authLoading } = useAuth();
+    const { page, owner, loading, error, load } = useStudentHomework(user ? { ...user, name: user.name || userName } : null, true);
+    const [dismissedOwner, setDismissedOwner] = useState("");
+    const count = page.pendingCount;
 
-    useEffect(() => {
-        if (!userName) return;
-        fetch(`/api/homework?student_name=${encodeURIComponent(userName)}&pending=true`)
-            .then(r => r.json())
-            .then(d => setCount(d.pendingCount || 0))
-            .catch(() => {});
-    }, [userName]);
-
-    if (count === 0 || dismissed) return null;
+    if (!user || authLoading || dismissedOwner === owner) return null;
+    if (error) return <div role="alert" style={{ margin: "0 24px 16px", padding: 14, borderRadius: 12, background: "#fff7ed", color: "#9a3412", fontSize: 13 }}>
+        숙제 알림을 불러오지 못했습니다. <button onClick={() => void load()}>다시 시도</button>{" "}
+        <Link href="/dashboard/learning/homework">숙제 확인하기</Link>
+    </div>;
+    if (loading) return <div role="status" style={{ margin: "0 24px 16px", color: "#64748b", fontSize: 12 }}>숙제를 확인하는 중...</div>;
+    if (count === 0) return null;
 
     return (
         <AnimatePresence>
@@ -57,7 +59,7 @@ export default function HomeworkBanner({ userName }: Props) {
                 </span>
                 <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 14, fontWeight: 800, color: "#78350f" }}>
-                        숙제 {count}개가 있어요
+                        숙제 {count}개{page.truncated ? " 이상" : ""}가 있어요
                     </div>
                     <div style={{ fontSize: 11, color: "#92400e" }}>
                         마감 전에 완료해주세요
@@ -75,7 +77,8 @@ export default function HomeworkBanner({ userName }: Props) {
                     확인하기
                 </Link>
                 <button
-                    onClick={() => setDismissed(true)}
+                    onClick={() => setDismissedOwner(owner)}
+                    aria-label="숙제 알림 닫기"
                     style={{
                         background: "transparent", border: "none",
                         color: "#92400e", cursor: "pointer", padding: 4,

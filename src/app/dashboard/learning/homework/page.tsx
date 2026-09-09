@@ -5,49 +5,16 @@
  * /dashboard/learning/homework
  */
 
-import { useEffect, useState, useCallback } from "react";
 import { motion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import Link from "next/link";
-
-interface Homework {
-    id: string;
-    title: string;
-    description: string | null;
-    due_date: string | null;
-    status: string;
-    assigned_at: string;
-    completed_at: string | null;
-}
+import { useStudentHomework } from "@/features/growth-v2/homework/useStudentHomework";
 
 export default function StudentHomeworkPage() {
-    const { user } = useAuth();
-    const [homeworks, setHomeworks] = useState<Homework[]>([]);
-    const [loading, setLoading] = useState(true);
-
-    const load = useCallback(async () => {
-        if (!user) return;
-        const name = user.name || user.email?.split("@")[0] || "";
-        if (!name) return;
-        setLoading(true);
-        const res = await fetch(`/api/homework?student_name=${encodeURIComponent(name)}`);
-        const data = await res.json();
-        setHomeworks(data.homeworks || []);
-        setLoading(false);
-    }, [user]);
-
-    useEffect(() => { load(); }, [load]);
-
-    const complete = useCallback(async (id: string) => {
-        await fetch("/api/homework", {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id, status: "completed" }),
-        });
-        await load();
-    }, [load]);
-
-    const pending = homeworks.filter(h => h.status === "pending");
+    const { user, loading: authLoading } = useAuth();
+    const { page, loading, loaded, error, actionError, completing, load, complete } = useStudentHomework(user);
+    const homeworks = page.homeworks;
+    const pending = homeworks.filter(h => h.status !== "completed");
     const done = homeworks.filter(h => h.status === "completed");
 
     return (
@@ -65,9 +32,14 @@ export default function StudentHomeworkPage() {
                     선생님이 내준 숙제를 확인하고 완료 체크하세요.
                 </p>
 
-                {loading ? (
+                {!authLoading && error && <div role="alert" style={{ padding: 14, marginBottom: 16, borderRadius: 12, background: "#fff7ed", color: "#9a3412", fontSize: 13 }}>
+                    {error} {user && <button onClick={() => void load()} disabled={loading}>다시 시도</button>}
+                </div>}
+                {actionError && <div role="alert" style={{ padding: 14, marginBottom: 16, color: "#b91c1c", background: "#fef2f2", borderRadius: 12, fontSize: 13 }}>{actionError}</div>}
+                {page.truncated && <p style={{ fontSize: 12, color: "#64748b" }}>한 번에 50개까지 표시합니다. 아래에서 이전 숙제를 더 확인할 수 있습니다.</p>}
+                {loading || authLoading ? (
                     <div style={{ textAlign: "center", padding: 40, color: "#94a3b8" }}>로딩 중...</div>
-                ) : homeworks.length === 0 ? (
+                ) : !loaded || error ? null : homeworks.length === 0 ? (
                     <div style={{
                         textAlign: "center", padding: 60, background: "#fff",
                         borderRadius: 16, border: "1px solid #e2e8f0",
@@ -100,23 +72,25 @@ export default function StudentHomeworkPage() {
                                         >
                                             <button
                                                 onClick={() => complete(hw.id)}
+                                                disabled={Boolean(completing)}
+                                                aria-label={`${hw.title} 완료${completing === hw.id ? " 처리 중" : ""}`}
                                                 style={{
                                                     width: 28, height: 28, borderRadius: 8,
                                                     border: "2px solid #cbd5e1", background: "#fff",
-                                                    cursor: "pointer", display: "flex",
+                                                    cursor: completing ? "wait" : "pointer", display: "flex",
                                                     alignItems: "center", justifyContent: "center",
                                                     flexShrink: 0,
                                                 }}
                                             >
-                                                <span className="material-symbols-outlined" style={{ fontSize: 16, color: "#cbd5e1" }}>check</span>
+                                                <span className="material-symbols-outlined" style={{ fontSize: 16, color: "#cbd5e1" }}>{completing === hw.id ? "hourglass_empty" : "check"}</span>
                                             </button>
-                                            <div style={{ flex: 1 }}>
+                                            <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
                                                 <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>{hw.title}</div>
                                                 {hw.description && <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{hw.description}</div>}
                                             </div>
                                             {hw.due_date && (
                                                 <span style={{ fontSize: 11, color: "#f59e0b", fontWeight: 700 }}>
-                                                    {hw.due_date}
+                                                    {hw.status === "overdue" ? "기한 지남 · " : ""}{hw.due_date}
                                                 </span>
                                             )}
                                         </motion.div>
@@ -151,6 +125,7 @@ export default function StudentHomeworkPage() {
                         )}
                     </>
                 )}
+                {!loading && !error && page.nextOffset !== null && <button onClick={() => void load(page.nextOffset!)} style={{ marginTop: 20 }}>이전 숙제 더 보기</button>}
             </div>
         </div>
     );

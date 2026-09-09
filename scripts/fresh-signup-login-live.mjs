@@ -72,17 +72,27 @@ try {
         catch { assert(i < 30 && child.exitCode === null, 'Startup failed'); await new Promise(r => setTimeout(r, 500)); }
     }
     let httpCalls = 0;
+    const homeworkIds = new Set();
     async function http(path, { method = 'GET', body, cookie } = {}) {
         const url = new URL(path, base);
         assert.equal(url.origin, base);
-        assert(++httpCalls < 45, 'HTTP request cap');
-        assert(['/api/student/signup', '/api/student/login', '/api/parent/auth', '/api/parent/v2/dashboard', '/api/parent/lookup', '/api/teacher/growth-management', '/api/xp'].includes(url.pathname), 'Unexpected HTTP endpoint');
+        assert(++httpCalls < 80, 'HTTP request cap');
+        assert(['/api/student/signup', '/api/student/login', '/api/parent/auth', '/api/parent/v2/dashboard', '/api/parent/lookup', '/api/teacher/growth-management', '/api/xp', '/api/homework', '/api/homework/complete'].includes(url.pathname), 'Unexpected HTTP endpoint');
         if (['/api/parent/v2/dashboard', '/api/parent/lookup'].includes(url.pathname)) {
             assert.equal(method, 'GET');
             assert([name, otherName].includes(url.searchParams.get('name')), 'Unexpected child lookup');
         } else if (url.pathname === '/api/teacher/growth-management') {
             assert(['POST', 'PATCH'].includes(method));
             assert.equal(body.studentId, id);
+        } else if (url.pathname.startsWith('/api/homework')) {
+            assert(['GET', 'POST', 'PATCH'].includes(method));
+            if (method === 'POST' && url.pathname === '/api/homework') {
+                assert.equal(body.student_id, id);
+                assert.equal(body.student_name, name);
+                assert(body.title.startsWith('가짜 숙제'));
+            } else if (method !== 'GET') {
+                assert(homeworkIds.has(body.id || body.ref), 'Only run-owned homework can be updated');
+            }
         } else assert.equal(method, 'POST');
         const response = await fetch(url, {
             method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
@@ -282,12 +292,63 @@ try {
     assert.equal(withdrawn.body.found, false, 'Withdrawn feedback leaked to parent');
     console.log('PASS: teacher HTTP draft -> publish -> parent feedback -> unpublish; private notes and other-child access blocked; no Notion');
 
+    const homeworkBody = {
+        student_id: id, student_name: name, title: `가짜 숙제 ${id}`,
+        description: '가짜 숙제 연결 시험 — 실제 과제가 아닙니다.',
+        content_type: 'text', due_date: '2026-09-30',
+    };
+    assert.equal((await http('/api/homework')).status, 401, 'Unsigned homework list must be denied');
+    assert.equal((await http('/api/homework', { method: 'POST', cookie: studentCookie, body: homeworkBody })).status, 403, 'Student cannot assign homework');
+    const assigned = await http('/api/homework', { method: 'POST', cookie: teacherCookie, body: homeworkBody });
+    assert.equal(assigned.status, 200, 'Teacher homework assignment failed');
+    const homeworkId = assigned.body.homework?.id;
+    assert(homeworkId);
+    homeworkIds.add(homeworkId);
+    const homeworkPath = '/api/homework?student_name=' + encodeURIComponent(name);
+    const listed = await http(homeworkPath, { cookie: studentCookie });
+    assert.equal(listed.status, 200, 'Student homework list failed');
+    assert.equal(listed.headers.get('cache-control'), 'no-store');
+    assert.equal(listed.body.homeworks.length, 1);
+    assert.equal(listed.body.homeworks[0].id, homeworkId);
+    assert.equal(listed.body.homeworks[0].student_id, id);
+    assert.equal(listed.body.homeworks[0].status, 'pending');
+    const spoof = await http('/api/homework?student_name=' + encodeURIComponent(otherName), { cookie: studentCookie });
+    assert([403, 404].includes(spoof.status), 'Foreign name selector must not disclose homework');
+    assert.equal((await http('/api/homework', { method: 'PATCH', cookie: studentCookie, body: { id: homeworkId, status: 'overdue' } })).status, 403, 'Student cannot set overdue');
+    const completeBody = { id: homeworkId, status: 'completed' };
+    const completed = await http('/api/homework', { method: 'PATCH', cookie: studentCookie, body: completeBody });
+    assert.equal(completed.status, 200, 'Student homework completion failed');
+    assert.equal(completed.body.success, true);
+    const completionAgain = await http('/api/homework', { method: 'PATCH', cookie: studentCookie, body: completeBody });
+    assert.equal(completionAgain.status, 200, 'Repeated completion must be safe');
+    const checkedByTeacher = await http(homeworkPath, { cookie: teacherCookie });
+    assert.equal(checkedByTeacher.status, 200);
+    assert.equal(checkedByTeacher.body.homeworks[0].status, 'completed');
+    const firstCompletedAt = checkedByTeacher.body.homeworks[0].completed_at;
+    assert(Number.isFinite(Date.parse(firstCompletedAt)));
+    const auditPath = '/api/homework/complete?student_name=' + encodeURIComponent(name);
+    const completionRefs = await http(auditPath, { cookie: teacherCookie });
+    assert.equal(completionRefs.status, 200);
+    assert.deepEqual(completionRefs.body.refs, [homeworkId]);
+    const reopened = await http('/api/homework', { method: 'PATCH', cookie: teacherCookie, body: { id: homeworkId, status: 'pending' } });
+    assert.equal(reopened.status, 200, 'Teacher homework reopen failed');
+    const reset = await http(homeworkPath, { cookie: studentCookie });
+    assert.equal(reset.body.homeworks[0].status, 'pending');
+    assert.equal(reset.body.homeworks[0].completed_at, null);
+    assert.deepEqual((await http(auditPath, { cookie: teacherCookie })).body.refs, []);
+    const teacherComplete = await http('/api/homework/complete', { method: 'POST', cookie: teacherCookie, body: { ref: homeworkId, student_name: name } });
+    assert.equal(teacherComplete.status, 200, 'Teacher completion compatibility endpoint failed');
+    assert.equal((await http(homeworkPath, { cookie: studentCookie })).body.homeworks[0].status, 'completed');
+    console.log('PASS: teacher assigns native homework -> student reloads/completes -> teacher sees completion -> reopen clears audit -> teacher completes; spoof and role misuse denied');
+
     assert.equal((await post('login', { name, pin: '0000' })).status, 401);
     await ok(admin.from('students').update({ status: 'deactivated' }).eq('id', id));
     const disabled = await post('login', { name, pin: '2468' });
     assert([401, 403].includes(disabled.status));
     assert(!disabled.body.session);
     assert.equal((await http(dashboardPath, { cookie: parentCookie })).status, 403, 'Deactivated child must leave parent dashboard inaccessible');
+    assert.equal((await http(homeworkPath, { cookie: studentCookie })).status, 403, 'Deactivated student cannot read homework');
+    assert.equal((await http('/api/homework', { method: 'PATCH', cookie: studentCookie, body: completeBody })).status, 403, 'Deactivated student cannot complete homework');
     console.log('PASS: wrong PIN and deactivated student denied');
 } catch (error) { failure = error.message; }
 finally {

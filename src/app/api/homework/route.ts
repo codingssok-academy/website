@@ -11,8 +11,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireTeacher } from "@/lib/auth-teacher";
+import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
+import { createFreshHomework, getFreshHomework, updateFreshHomework } from "@/features/growth-v2/homework/fresh-homework-api";
 
 export async function GET(req: NextRequest) {
+    if (usesHashedStudentAccessCodes()) return getFreshHomework(req);
     const name = req.nextUrl.searchParams.get("student_name");
     const userId = req.nextUrl.searchParams.get("user_id");
     const pendingOnly = req.nextUrl.searchParams.get("pending") === "true";
@@ -53,6 +56,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+    if (usesHashedStudentAccessCodes()) return createFreshHomework(req);
     // 교사 인증 필수
     const auth = await requireTeacher();
     if (!auth.ok) return auth.response;
@@ -107,6 +111,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+    if (usesHashedStudentAccessCodes()) return updateFreshHomework(req);
     // 교사 인증 필수
     const auth = await requireTeacher();
     if (!auth.ok) return auth.response;

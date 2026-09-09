@@ -5,124 +5,16 @@
  * /teacher/admin/homework
  */
 
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { createClient } from "@/lib/supabase";
-
-interface Homework {
-    id: string;
-    source: "supabase" | "notion";
-    student_name: string;
-    title: string;
-    description: string | null;
-    due_date: string | null;
-    status: string;
-    assigned_at: string;
-    completed_at: string | null;
-    files?: { name: string; url: string; type: string }[];
-}
+import { useTeacherHomework } from "@/features/growth-v2/homework/useTeacherHomework";
+import { HomeworkCreateForm } from "@/features/growth-v2/homework/HomeworkCreateForm";
 
 export default function HomeworkAdminPage() {
-    const [students, setStudents] = useState<string[]>([]);
-    const [activeStudent, setActiveStudent] = useState("");
-    const [homeworks, setHomeworks] = useState<Homework[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [studentsLoading, setStudentsLoading] = useState(true);
+    const { page, loading, loaded, error, actionError, completing, creating, toast, students, studentsLoading, studentsError, retryStudents, rosterReady, activeStudent, activeName, selectStudent, load, markComplete, create, principal } = useTeacherHomework();
+    const homeworks = page.homeworks;
     const [tab, setTab] = useState<"pending" | "completed">("pending");
-    const [completing, setCompleting] = useState<string | null>(null);
-    const [toast, setToast] = useState("");
-
-    // 학생 목록 로드
-    useEffect(() => {
-        (async () => {
-            try {
-                const sb = createClient();
-                const { data } = await sb
-                    .from("students")
-                    .select("name")
-                    .order("name");
-                const names = (data || [])
-                    .map((s: any) => s.name)
-                    .filter((n: string) => n && /^[가-힣]{2,4}$/.test(n));
-                setStudents(names);
-                // 전체 보기로 시작
-                setActiveStudent("");
-            } catch { /* ignore */ }
-            setStudentsLoading(false);
-        })();
-    }, []);
-
-    // 학생 선택 시 숙제 로드 (빈 문자열 = 전체)
-    const loadHomeworks = useCallback(async (name: string) => {
-        setLoading(true);
-        try {
-            // 전체 or 학생별
-            const hwUrl = name
-                ? `/api/homework?student_name=${encodeURIComponent(name)}`
-                : "/api/homework";
-            const fetchJson = (url: string) => fetch(url, { cache: "no-store" }).then(r => r.json());
-
-            // 전체 모드: all-notion API, 학생 모드: v2 dashboard
-            const [hwRes, notionData, compRes] = await Promise.all([
-                fetchJson(hwUrl),
-                name
-                    ? fetchJson(`/api/parent/v2/dashboard?name=${encodeURIComponent(name)}&includeNotion=1&fresh=1`)
-                    : fetchJson("/api/homework/all-notion"),
-                name
-                    ? fetchJson(`/api/homework/complete?student_name=${encodeURIComponent(name)}`)
-                    : fetchJson("/api/homework/complete"),
-            ]);
-
-            const completedRefs = new Set(compRes.refs || []);
-
-            const supabaseHw: Homework[] = (hwRes.homeworks || []).map((h: any) => ({
-                ...h, source: "supabase" as const, files: [],
-            }));
-
-            // 전체 모드: notionData.homeworks, 학생 모드: notionData.notionHomeworks
-            const rawNotionHw = name ? (notionData.notionHomeworks || []) : (notionData.homeworks || []);
-            const notionHw: Homework[] = rawNotionHw.map((n: any) => ({
-                id: n.id,
-                source: "notion" as const,
-                student_name: n.student_name || name,
-                title: n.title,
-                description: n.description,
-                due_date: null,
-                status: completedRefs.has(n.id) ? "completed" : "pending",
-                assigned_at: n.date || "",
-                completed_at: null,
-                files: n.files || [],
-            }));
-
-            setHomeworks([...supabaseHw, ...notionHw]);
-        } catch {
-            setHomeworks([]);
-        }
-        setLoading(false);
-    }, []);
-
-    useEffect(() => {
-        loadHomeworks(activeStudent);
-    }, [activeStudent, loadHomeworks]);
-
-    const markComplete = useCallback(async (hw: Homework) => {
-        setCompleting(hw.id);
-        try {
-            await fetch("/api/homework/complete", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ref: hw.id, student_name: hw.student_name }),
-            });
-            setHomeworks(prev => prev.map(h =>
-                h.id === hw.id ? { ...h, status: "completed", completed_at: new Date().toISOString() } : h
-            ));
-            setToast(`${hw.student_name} — "${hw.title}" 완료`);
-            setTimeout(() => setToast(""), 3000);
-        } catch { /* ignore */ }
-        setCompleting(null);
-    }, []);
-
-    const pending = homeworks.filter(h => h.status === "pending");
+    const pending = homeworks.filter(h => h.status !== "completed");
     const completed = homeworks.filter(h => h.status === "completed");
     const displayed = tab === "pending" ? pending : completed;
 
@@ -141,6 +33,7 @@ export default function HomeworkAdminPage() {
                             background: "#16a34a", color: "#fff", fontSize: 13, fontWeight: 700,
                             boxShadow: "0 4px 16px rgba(22,163,106,0.3)",
                         }}
+                        role="status"
                     >{toast}</motion.div>
                 )}
             </AnimatePresence>
@@ -149,7 +42,7 @@ export default function HomeworkAdminPage() {
             <div style={{ marginBottom: 20 }}>
                 <h1 style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", margin: 0 }}>숙제 채점</h1>
                 <p style={{ fontSize: 13, color: "#64748b", margin: "4px 0 0" }}>
-                    학생을 선택하면 Notion 과제 + 숙제가 표시됩니다
+                    학생을 선택하여 숙제를 출제하고 완료 여부를 확인하세요.
                 </p>
             </div>
 
@@ -160,6 +53,10 @@ export default function HomeworkAdminPage() {
                         <div key={i} style={{ width: 64, height: 36, borderRadius: 999, background: "#f1f5f9" }} />
                     ))}
                 </div>
+            ) : studentsError ? (
+                <div role="alert" style={{ padding: 14, marginBottom: 20, background: "#fff7ed", color: "#9a3412", borderRadius: 12 }}>
+                    {studentsError} <button onClick={retryStudents}>학생 목록 다시 시도</button>
+                </div>
             ) : (
                 <div style={{
                     display: "flex", gap: 8, marginBottom: 20, flexWrap: "wrap",
@@ -168,7 +65,7 @@ export default function HomeworkAdminPage() {
                 }}>
                     {/* 전체 보기 칩 */}
                     <motion.button
-                        onClick={() => setActiveStudent("")}
+                        onClick={() => selectStudent("")}
                         whileTap={{ scale: 0.95 }}
                         style={{
                             padding: "8px 16px", borderRadius: 999, border: "none",
@@ -180,12 +77,12 @@ export default function HomeworkAdminPage() {
                     >
                         전체
                     </motion.button>
-                    {students.map(name => {
-                        const isActive = activeStudent === name;
+                    {students.map(student => {
+                        const isActive = activeStudent === student.id;
                         return (
                             <motion.button
-                                key={name}
-                                onClick={() => setActiveStudent(name)}
+                                key={student.id}
+                                onClick={() => selectStudent(student.id)}
                                 whileTap={{ scale: 0.95 }}
                                 style={{
                                     padding: "8px 16px", borderRadius: 999, border: "none",
@@ -196,12 +93,19 @@ export default function HomeworkAdminPage() {
                                     transition: "all 0.15s",
                                 }}
                             >
-                                {name}
+                                {student.name}{students.filter(other => other.name === student.name).length > 1 ? ` · ${student.id.slice(-6)}` : ""}
                             </motion.button>
                         );
                     })}
                 </div>
             )}
+
+            {rosterReady && <HomeworkCreateForm key={principal} students={students} activeStudent={activeStudent} busy={creating || Boolean(completing)} enabled={loaded && !loading && !error} onCreate={create} />}
+            {error && <div role="alert" style={{ padding: 14, marginBottom: 16, borderRadius: 12, color: "#9a3412", background: "#fff7ed", fontSize: 13 }}>
+                {error} <button onClick={() => void load()} disabled={loading}>숙제 다시 시도</button>
+            </div>}
+            {actionError && <div role="alert" style={{ padding: 14, marginBottom: 16, borderRadius: 12, color: "#b91c1c", background: "#fef2f2", fontSize: 13 }}>{actionError}</div>}
+            {page.truncated && <p style={{ fontSize: 12, color: "#64748b" }}>한 번에 50개까지 표시합니다. 아래에서 이전 숙제를 더 확인해주세요.</p>}
 
             {/* 현재 필터 표시 */}
             <div style={{
@@ -211,18 +115,18 @@ export default function HomeworkAdminPage() {
                 marginBottom: 16,
             }}>
                 <span style={{ fontSize: 14, fontWeight: 700, color: "#1a1a1a" }}>
-                    {activeStudent || "전체 학생"}
+                    {activeName || "전체 학생"}
                 </span>
                 <span style={{ fontSize: 12, color: "#a3a3a3" }}>
-                    {homeworks.length}개 · 대기 {pending.length}개
+                    {loaded && !loading && !error ? `${homeworks.length}개 · 대기 ${pending.length}개${page.truncated ? " (표시된 숙제 기준)" : ""}` : "조회 확인 중"}
                 </span>
             </div>
 
             {/* 탭 */}
             <div style={{ display: "flex", gap: 4, marginBottom: 16, background: "#f1f5f9", borderRadius: 12, padding: 4 }}>
                 {([
-                    { id: "pending" as const, label: `채점 대기 ${pending.length}`, icon: "pending" },
-                    { id: "completed" as const, label: `완료 ${completed.length}`, icon: "check_circle" },
+                    { id: "pending" as const, label: `채점 대기${loaded && !error && !loading ? ` ${pending.length}` : ""}`, icon: "pending" },
+                    { id: "completed" as const, label: `완료${loaded && !error && !loading ? ` ${completed.length}` : ""}`, icon: "check_circle" },
                 ]).map(t => (
                     <button key={t.id} onClick={() => setTab(t.id)} style={{
                         flex: 1, padding: "10px 8px", borderRadius: 8, border: "none",
@@ -240,24 +144,24 @@ export default function HomeworkAdminPage() {
             </div>
 
             {/* 숙제 목록 */}
-            {loading ? (
+            {studentsError ? null : loading ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     {[0, 1, 2].map(i => (
                         <div key={i} style={{ height: 90, borderRadius: 14, background: "#f1f5f9", animation: "pulse 1.5s infinite" }} />
                     ))}
                     <style>{`@keyframes pulse{0%,100%{opacity:.5}50%{opacity:.8}}`}</style>
                 </div>
-            ) : displayed.length === 0 ? (
+            ) : !loaded || error ? null : displayed.length === 0 ? (
                 <div style={{ padding: 60, textAlign: "center", background: "#fff", borderRadius: 16, border: "2px dashed #e2e8f0" }}>
                     <span className="material-symbols-outlined" style={{ fontSize: 48, color: "#cbd5e1", display: "block", marginBottom: 12 }}>
                         {tab === "pending" ? "task_alt" : "assignment"}
                     </span>
                     <div style={{ fontSize: 15, fontWeight: 700, color: "#94a3b8" }}>
-                        {tab === "pending" ? `${activeStudent} 학생의 대기 숙제 없음` : "완료된 숙제가 없습니다"}
+                        {tab === "pending" ? `${activeName || "전체"} 학생의 대기 숙제 없음` : "완료된 숙제가 없습니다"}
                     </div>
                     {tab === "pending" && (
                         <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 8 }}>
-                            Notion 피드백에 "과제" 섹션이 있으면 자동으로 표시됩니다
+                            {page.freshMode ? "위의 숙제 출제 입력란에서 새 숙제를 내주세요." : 'Notion 피드백에 "과제" 섹션이 있으면 자동으로 표시됩니다'}
                         </div>
                     )}
                 </div>
@@ -288,6 +192,7 @@ export default function HomeworkAdminPage() {
                                     <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a", marginBottom: 4 }}>
                                         {hw.title}
                                     </div>
+                                    <div style={{ fontSize: 11, color: "#64748b", marginBottom: 4 }}>{hw.student_name}{hw.due_date ? ` · 기한 ${hw.due_date}` : ""}{hw.status === "overdue" ? " · 기한 지남" : ""}</div>
                                     {hw.description && (
                                         <div style={{
                                             fontSize: 12, color: "#64748b", lineHeight: 1.6, marginBottom: 6,
@@ -320,10 +225,11 @@ export default function HomeworkAdminPage() {
                                     </div>
                                 </div>
 
-                                {hw.status === "pending" ? (
+                                {hw.status !== "completed" ? (
                                     <motion.button
                                         onClick={() => markComplete(hw)}
-                                        disabled={completing === hw.id}
+                                        disabled={Boolean(completing) || creating}
+                                        aria-label={`${hw.title} 완료${completing === hw.id ? " 처리 중" : ""}`}
                                         whileTap={{ scale: 0.95 }}
                                         style={{
                                             padding: "10px 20px", borderRadius: 10, border: "none",
@@ -355,6 +261,7 @@ export default function HomeworkAdminPage() {
                     ))}
                 </div>
             )}
+            {!loading && !error && page.nextOffset !== null && <button onClick={() => void load(page.nextOffset!)} disabled={Boolean(completing) || creating} style={{ marginTop: 20 }}>이전 숙제 더 보기</button>}
         </div>
     );
 }

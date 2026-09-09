@@ -9,8 +9,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireTeacher } from "@/lib/auth-teacher";
+import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
+import { getFreshHomework, updateFreshHomework } from "@/features/growth-v2/homework/fresh-homework-api";
 
 export async function POST(req: NextRequest) {
+    if (usesHashedStudentAccessCodes()) return updateFreshHomework(req, true);
     // 교사 인증 필수
     const auth = await requireTeacher();
     if (!auth.ok) return auth.response;
@@ -57,6 +60,7 @@ export async function POST(req: NextRequest) {
 
 /** GET: 완료된 Notion 과제 목록 조회 (student_name 없으면 전체) */
 export async function GET(req: NextRequest) {
+    if (usesHashedStudentAccessCodes()) return getFreshHomework(req, true);
     const name = req.nextUrl.searchParams.get("student_name");
 
     const supabase = createClient();

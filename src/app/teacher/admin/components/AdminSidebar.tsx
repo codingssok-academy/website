@@ -23,6 +23,7 @@ const NAV_ITEMS = [
     { href: "/teacher/admin/students", label: "학생 계정 관리", icon: Users },
     { href: "/teacher/admin/files", label: "학생 파일함", icon: FolderOpen },
     { href: "/teacher/admin/growth", label: "Growth 2.0 성장관리", icon: ClipboardList },
+    { href: "/teacher/admin/homework", label: "숙제 관리", icon: ClipboardList },
     { href: "/teacher/admin/chat", label: "1:1 학생 질문", icon: MessageCircle },
     { href: "/teacher/admin/announcements", label: "전체 메시지", icon: Megaphone },
 ];
@@ -61,6 +62,7 @@ export default function AdminSidebar() {
                         <div style={{ fontSize: 14, fontWeight: 900, color: "#f8fafc" }}>코딩쏙 관리자</div>
                         <div style={{ fontSize: 11, color: "#94a3b8" }}>학생 운영 관리</div>
                     </div>
+                    <button type="button" onClick={() => router.push("/teacher/admin/homework")} style={{ marginLeft: "auto", flexShrink: 0, border: "1px solid #475569", borderRadius: 8, padding: "7px 10px", background: "transparent", color: "#e2e8f0", fontSize: 12 }}>숙제 관리</button>
                 </div>
             </header>
 
