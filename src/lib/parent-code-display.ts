@@ -3,6 +3,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // Only call with the identity returned by server auth.getUser(). The database
 // independently verifies the actor is an approved administrator.
 export async function loadAdminParentCodeDisplay(admin: SupabaseClient, actor: unknown) {
+    // Keep unverified schema-dependent behavior off during the guide-only rollout.
+    if (process.env.PARENT_CODE_DISPLAY_ENABLED !== "true") {
+        return {
+            codes: new Map<string, string>(),
+            warning: "인증번호는 발급 직후 확인할 수 있습니다. 화면을 닫거나 새로고침하기 전에 안내문을 복사해주세요. 저장된 번호 다시 보기는 아직 준비 중입니다.",
+        };
+    }
     if (!actor || typeof actor !== "object" || !("id" in actor) || typeof actor.id !== "string") {
         return { codes: new Map<string, string>(), warning: null };
     }

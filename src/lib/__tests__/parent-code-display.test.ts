@@ -1,7 +1,17 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { loadAdminParentCodeDisplay } from "../parent-code-display";
 
 describe("server parent code display adapter", () => {
+    beforeEach(() => vi.stubEnv("PARENT_CODE_DISPLAY_ENABLED", "true"));
+    afterEach(() => vi.unstubAllEnvs());
+    it("does not call the new RPC until display has been explicitly enabled", async () => {
+        vi.stubEnv("PARENT_CODE_DISPLAY_ENABLED", "");
+        const rpc = vi.fn();
+        const result = await loadAdminParentCodeDisplay({ rpc } as never, { id: "fake-admin" });
+        expect(rpc).not.toHaveBeenCalled();
+        expect(result.codes.size).toBe(0);
+        expect(result.warning).toContain("아직 준비 중");
+    });
     it("never loads display codes without a server-authenticated actor", async () => {
         const rpc = vi.fn();
         for (const actor of [null, undefined, {}, "spoof", { id: 1 }]) {

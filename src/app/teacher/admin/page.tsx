@@ -461,7 +461,7 @@ export default function ParentCodeAdminPage() {
                     <div>
                         <h2>학부모 인증번호 목록</h2>
                         <p>피드백 row 수 합계 {rows.reduce((sum, row) => sum + (row.feedbackRows || 0), 0)}</p>
-                        {secureMode && <p>관리자는 새로 발급한 번호를 확인할 수 있습니다. 이전 방식으로 저장된 번호는 복원할 수 없어, 번호를 모르시면 재발급이 필요합니다.</p>}
+                        {secureMode && <p>발급 직후 번호와 안내문을 복사해주세요. 번호가 표시되지 않고 기존 번호도 모르시면 재발급이 필요합니다. 재발급하면 기존 번호가 바뀝니다.</p>}
                     </div>
                     <div className="toolbar-actions">
                         {secureMode === false && !loading && (

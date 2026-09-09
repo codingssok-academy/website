@@ -194,6 +194,7 @@ describe("parent code administration in fresh database mode", () => {
     });
 
     it("reads numbers using only the authenticated actor and filters inactive students", async () => {
+        vi.stubEnv("PARENT_CODE_DISPLAY_ENABLED", "true");
         vi.stubEnv("NODE_ENV", "production");
         mocks.createClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "fake-real-admin" } } }) } });
         const rpc = vi.fn((name: string) => Promise.resolve({ data: name === "codingssok_list_student_access_code_status"
