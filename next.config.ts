@@ -67,6 +67,13 @@ const nextConfig: NextConfig = {
       },
       // 교재 HTML에 CORP 헤더 추가 (iframe 로딩 허용)
       {
+        source: '/api/growth-v2/course-materials',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Content-Security-Policy', value: "sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'self'" },
+        ],
+      },
+      {
         source: '/learn/:path*',
         headers: [
           ...securityHeaders,
