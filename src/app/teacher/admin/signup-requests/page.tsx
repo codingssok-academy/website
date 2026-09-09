@@ -46,24 +46,26 @@ function formatBirth(b: string | null): string {
 export default function SignupRequestsPage() {
     const [requests, setRequests] = useState<SignupRequest[]>([]);
     const [loading, setLoading] = useState(true);
+    const [reloadVersion, setReloadVersion] = useState(0);
     const [processing, setProcessing] = useState<string | null>(null);
     const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        try {
-            const res = await fetch("/api/teacher/signup-requests");
-            if (!res.ok) throw new Error("조회 실패");
-            const data = await res.json();
-            setRequests(data.requests || []);
-        } catch {
-            setRequests([]);
-            setToast({ msg: "가입 요청을 불러오지 못했습니다. 다시 시도해주세요.", type: "error" });
-        }
-        setLoading(false);
-    }, []);
-
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        let active = true;
+        fetch("/api/teacher/signup-requests")
+            .then(res => {
+                if (!res.ok) throw new Error("조회 실패");
+                return res.json();
+            })
+            .then(data => { if (active) setRequests(data.requests || []); })
+            .catch(() => {
+                if (!active) return;
+                setRequests([]);
+                setToast({ msg: "가입 요청을 불러오지 못했습니다. 다시 시도해주세요.", type: "error" });
+            })
+            .finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
+    }, [reloadVersion]);
 
     const handleAction = useCallback(async (userId: string, action: "approve" | "reject", name: string) => {
         if (action === "reject" && !confirm(`"${name}" 학생의 가입을 거절하시겠어요?`)) return;
@@ -275,7 +277,7 @@ export default function SignupRequestsPage() {
             {/* 새로고침 */}
             <div style={{ marginTop: 16, textAlign: "center" }}>
                 <button
-                    onClick={load}
+                    onClick={() => { setLoading(true); setReloadVersion(value => value + 1); }}
                     disabled={loading}
                     style={{
                         padding: "8px 16px", borderRadius: 8, border: "1px solid #e2e8f0",
