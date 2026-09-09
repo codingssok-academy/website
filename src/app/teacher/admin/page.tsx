@@ -243,16 +243,10 @@ export default function ParentCodeAdminPage() {
             "",
             `학생 이름: ${names.join(", ")}`,
             `학부모 인증번호: ${code}`,
-            "접속 주소: https://www.codingssok.com/parent",
+            "접속 주소: https://www.codingssok.com/parent/feedback",
             "",
-            "1. 휴대폰이나 컴퓨터의 인터넷 브라우저에서 위 주소를 열어주세요. 앱 설치는 필요 없습니다.",
-            "2. 학생 이름과 학부모 인증번호 5자리를 입력해주세요.",
-            names.length > 1 ? "형제·자매는 위에 적힌 학생 중 한 명의 이름과 공통 인증번호로 접속해주세요." : "",
-            "3. 선생님이 공개한 피드백과 아이의 학습 현황을 확인하실 수 있습니다.",
-            "",
-            "학부모 인증번호는 학생 로그인 비밀번호(4자리)와 다릅니다.",
-            "자녀 정보 보호를 위해 인증번호를 다른 분께 공유하지 마시고, 공용 기기에서는 확인 후 로그아웃해주세요.",
-        ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
+            "앱 또는 홈페이지에서 학생 이름과 인증번호를 입력하면 수업 피드백과 학습 현황을 확인할 수 있습니다.",
+        ].join("\n");
 
         setGuideText(text);
         setError("");
@@ -332,9 +326,9 @@ export default function ParentCodeAdminPage() {
 
             {guideText && (
                 <section className="panel edit-panel" aria-label="학부모 안내문">
-                    <div className="panel-title">학부모님께 보낼 안내문</div>
+                    <div className="panel-title">학부모님께 문자로 보낼 안내문</div>
                     <textarea aria-label="안내문 내용" value={guideText} readOnly rows={12} onFocus={event => event.currentTarget.select()} />
-                    <p className="hint">인증번호가 포함되어 있습니다. 단체 대화방 대신 해당 학부모님께만 보내주세요.</p>
+                    <p className="hint">복사한 내용을 문자에 붙여넣어 해당 학부모님께 보내주세요. 이 버튼이 문자를 자동 발송하지는 않습니다. 인증번호가 있으므로 단체 대화방에는 보내지 마세요.</p>
                     <button className="outline-btn" onClick={() => setGuideText("")}>안내문 닫기</button>
                 </section>
             )}

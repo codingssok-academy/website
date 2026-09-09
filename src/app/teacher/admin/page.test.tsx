@@ -20,7 +20,7 @@ const fakeRow = {
 const response = (data: Record<string, unknown>) => ({ ok: true, json: async () => ({ success: true, secureMode: true, canMutate: true, ...data }) });
 
 describe("parent code display and copyable guide", () => {
-    it("shows the server-returned number and copies a complete parent-only guide", async () => {
+    it("copies the previous-version parent portal SMS template with actual login details", async () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal("navigator", { clipboard: { writeText } });
         vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ rows: [fakeRow] })));
@@ -29,12 +29,17 @@ describe("parent code display and copyable guide", () => {
         fireEvent.click(screen.getByRole("button", { name: "가짜학생 안내문 복사" }));
         await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
         const guide = writeText.mock.calls[0][0];
-        expect(guide).toContain("학생 이름: 가짜학생");
-        expect(guide).toContain("학부모 인증번호: 12345");
-        expect(guide).toContain("https://www.codingssok.com/parent");
-        expect(guide).toContain("앱 설치는 필요 없습니다");
-        expect(guide).toContain("학생 로그인 비밀번호(4자리)와 다릅니다");
+        expect(guide).toBe([
+            "[코딩쏙 학부모 포털 안내]",
+            "",
+            "학생 이름: 가짜학생",
+            "학부모 인증번호: 12345",
+            "접속 주소: https://www.codingssok.com/parent/feedback",
+            "",
+            "앱 또는 홈페이지에서 학생 이름과 인증번호를 입력하면 수업 피드백과 학습 현황을 확인할 수 있습니다.",
+        ].join("\n"));
         expect(screen.getByLabelText("안내문 내용")).toHaveValue(guide);
+        expect(screen.getByText(/이 버튼이 문자를 자동 발송하지는 않습니다/)).toBeInTheDocument();
     });
 
     it("offers selectable text when browser clipboard access is denied", async () => {
