@@ -45,8 +45,33 @@ try {
     console.log('PASS: removed session cookie blocks repeat PDF request; not a browser logout UI test');
     if (process.argv.includes('--browser')) {
         viewer = createServer(async (req, res) => {
-            if (req.headers.host !== '127.0.0.1:3042' || req.method !== 'GET') { res.writeHead(403).end(); return; }
+            if (req.headers.host !== '127.0.0.1:3042') { res.writeHead(403).end(); return; }
             const url = new URL(req.url, 'http://127.0.0.1:3042');
+            if (url.pathname === '/auth/v1/logout' && req.method === 'POST') {
+                console.log('BROWSER_SDK_LOGOUT 204'); res.writeHead(204).end(); return;
+            }
+            if (req.method !== 'GET') { res.writeHead(403).end(); return; }
+            if (url.pathname.startsWith('/rest/v1/')) {
+                const single = String(req.headers.accept).includes('object');
+                const data = url.pathname === '/rest/v1/students' ? { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: '가짜로그아웃학생', status: 'active', auth_user_id: session.user.id }
+                    : url.pathname === '/rest/v1/user_progress' ? { xp: 0, level: 1, streak: 0 } : null;
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(single ? data : data ? [data] : [])); return;
+            }
+            if (url.pathname === '/app-start') {
+                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': `${cookie}; SameSite=Strict; Path=/; Max-Age=600` });
+                res.end(`<html><meta charset="utf-8"><script>localStorage.setItem('codingssok_user',JSON.stringify({id:'${session.user.id}',name:'가짜로그아웃학생',email:'fake@example.test',role:'student',level:1,xp:0,streak:0,joinedAt:'2026-09-09'}));localStorage.setItem('codingssok_role','student');location.replace('/dashboard/learning');</script></html>`); return;
+            }
+            if (url.pathname.startsWith('/_next/') || url.pathname.startsWith('/dashboard/learning') || url.pathname === '/login') {
+                const upstream = await fetch('http://127.0.0.1:3041' + req.url, { headers: { cookie: req.headers.cookie || '' }, redirect: 'manual' });
+                const headers = Object.fromEntries(upstream.headers);
+                delete headers['content-length']; delete headers['content-encoding'];
+                headers['content-security-policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; font-src 'self'; worker-src 'none'";
+                headers['cache-control'] = 'no-store';
+                res.writeHead(upstream.status, headers);
+                if (/javascript|text\/html/.test(headers['content-type'] || '')) res.end((await upstream.text()).replaceAll('http://127.0.0.1:9', 'http://127.0.0.1:3042'));
+                else res.end(Buffer.from(await upstream.arrayBuffer()));
+                return;
+            }
             if (url.pathname === '/pdf') {
                 const response = await fetch(base + '&file=1', { headers: { cookie: req.headers.cookie || '' } });
                 console.log(`BROWSER_PDF_RESPONSE ${response.status}`);

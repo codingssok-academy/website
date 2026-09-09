@@ -55,6 +55,12 @@ function MobileHeader() {
             }}
             aria-label="앱 헤더"
         >
+            <div style={{ display: "flex", justifyContent: "flex-end", maxWidth: 480, margin: "0 auto", padding: "0 16px" }}>
+                <button type="button" onClick={signOut} aria-label="로그아웃"
+                    style={{ minHeight: 44, padding: "0 12px", border: "1px solid #cbd5e1", borderRadius: 8, background: "#fff", color: "#334155", fontSize: 13, cursor: "pointer" }}>
+                    로그아웃
+                </button>
+            </div>
             <div
                 style={{
                     height: 56,
