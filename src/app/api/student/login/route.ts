@@ -111,6 +111,19 @@ export async function POST(request: NextRequest) {
       return errorResponse("이름 또는 비밀번호가 올바르지 않습니다.", 401);
     }
 
+    let freshRole = "student";
+    if (usesHashedStudentAccessCodes()) {
+      if (student.auth_user_id !== authData.user.id || student.status !== "active") {
+        return errorResponse("계정 연결 상태를 확인해주세요.", 403);
+      }
+      const { data: profile, error: profileError } = await admin.from("profiles")
+        .select("role,approval_status").eq("id", authData.user.id).maybeSingle();
+      if (profileError || profile?.approval_status !== "approved" || !["student", "admin"].includes(profile.role)) {
+        return errorResponse("승인된 계정이 아닙니다. 학원에 문의해주세요.", 403);
+      }
+      freshRole = profile.role;
+    }
+
     if (student.auth_user_id !== authData.user.id) {
       const { error: linkError } = await admin
         .from("students")
@@ -131,7 +144,7 @@ export async function POST(request: NextRequest) {
         success: true,
         student: { ...student, auth_user_id: authData.user.id },
         accountRole: usesHashedStudentAccessCodes()
-          ? "student"
+          ? freshRole
           : (student.class?.replace(/\s+/g, "").toLowerCase() === "admin"
             || student.name.replace(/\s+/g, "") === "장민")
             ? "admin"

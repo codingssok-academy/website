@@ -129,7 +129,7 @@ describe("student login route", () => {
     expect(profileEq).toHaveBeenCalledWith("id", userId);
   });
 
-  it("uses the server-only hashed lookup when the fresh database mode is enabled", async () => {
+  it.each(["student", "admin"])("uses the stored approved %s role in fresh mode", async (role) => {
     vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
     const studentId = "11111111-1111-4111-8111-111111111111";
     const userId = "22222222-2222-4222-8222-222222222222";
@@ -156,7 +156,10 @@ describe("student login route", () => {
         if (table === "students") {
           return { select: vi.fn(() => ({ eq: idEq })) };
         }
-        return { update: vi.fn(() => ({ eq: profileEq })) };
+        return {
+          update: vi.fn(() => ({ eq: profileEq })),
+          select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({ data: { role, approval_status: "approved" }, error: null }) })) })),
+        };
       }),
     };
     mocks.createAdminClient.mockReturnValue(admin);
@@ -176,7 +179,7 @@ describe("student login route", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.accountRole).toBe("student");
+    expect(body.accountRole).toBe(role);
     expect(rpc).toHaveBeenCalledWith("codingssok_verify_student_access_code", {
       p_student_name: "테스트학생",
       p_purpose: "student_login",

@@ -120,6 +120,13 @@ async function resolveStudentAuthUser(input: {
     ].filter((value): value is string => Boolean(value))));
 
     for (const authUserId of candidateAuthUserIds) {
+        if (usesHashedStudentAccessCodes()) {
+            const { data: profile, error: profileError } = await input.adminClient.from("profiles")
+                .select("role").eq("id", authUserId).maybeSingle();
+            if (profileError || (profile && profile.role !== "student")) {
+                throw new Error("학생 회원가입으로 변경할 수 없는 계정입니다.");
+            }
+        }
         const error = await updateStudentAuthUser(input.adminClient, authUserId, input.payload);
         if (!error) return { authUserId, created: false };
         if (!isMissingAuthUserError(error)) throw new Error(error.message);
