@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
+import { startMaterialServer, sessionCookie } from './fresh-material-http-server.mjs';
 const origin = 'https://opcdcuedhwyuyhzaubpu.supabase.co';
 const bucket = 'growth-course-materials';
 const run = randomUUID();
@@ -54,6 +55,7 @@ async function identity(role) {
     return { db: sessionClient, id: created.user.id };
 }
 let failure = null;
+let liveServer;
 try {
     // Read only schema before any fake writes; wrong-project key fails here.
     await ok(admin.from('unit_materials').select('id').limit(0), 'test project schema preflight');
@@ -76,6 +78,26 @@ try {
     const publicRead = await guardedFetch(`${origin}/storage/v1/object/public/${bucket}/${filePath}`);
     assert(!publicRead.ok, 'Private object unexpectedly public');
     console.log('PASS: unauthenticated public object URL denied');
+    if (process.argv.includes('--http')) {
+        liveServer = await startMaterialServer(process.env.FRESH_TEST_PUBLISHABLE_KEY);
+        const query = '?' + new URLSearchParams({ course, unit: 'one' });
+        const teacherCookie = await sessionCookie(teacher.db), studentCookie = await sessionCookie(student.db);
+        const request = (suffix, cookie, options = {}) => fetch(liveServer.base + suffix, { ...options, headers: { cookie }, signal: AbortSignal.timeout(60000), redirect: 'error' });
+        const form = new FormData(); form.set('course', course); form.set('unit', 'one'); form.set('message', 'Fake HTTP lesson');
+        form.set('file', new Blob([bytes], { type: 'application/pdf' }), 'fake.pdf');
+        assert.equal((await request('', studentCookie, { method: 'POST', body: form })).status, 403, 'Student API upload denied');
+        const upload = await request('', teacherCookie, { method: 'POST', body: form });
+        // Resolve run-owned file even if the following assertion fails.
+        const metadata = await ok(admin.from('unit_materials').select('storage_path').eq('course_id', course).single(), 'HTTP upload cleanup locator');
+        if (metadata.storage_path && !paths.includes(metadata.storage_path)) paths.push(metadata.storage_path);
+        assert.equal(upload.status, 200, 'Staff HTTP multipart upload');
+        const pdf = await request(query + '&file=1', studentCookie);
+        assert.equal(pdf.status, 200, 'Student HTTP PDF read');
+        assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), bytes);
+        assert.equal(pdf.headers.get('cache-control'), 'private, no-store');
+        assert.equal((await request(query + '&file=1', '')).status, 401);
+        console.log('LIVE_HTTP_PASS: multipart upload, student upload denial, PDF byte equality, no-cookie denial');
+    }
     await ok(student.db.auth.signOut(), 'student logout');
     const loggedOut = await student.db.auth.getUser();
     assert(!loggedOut.data.user, 'Local student session remained after logout');
@@ -83,6 +105,7 @@ try {
 } catch (error) {
     failure = error instanceof Error ? error.message : 'verification failed';
 } finally {
+    liveServer?.stop();
     // Only the run-owned metadata, file paths and auth IDs may be removed.
     try {
         await ok(admin.from('unit_materials').delete().eq('course_id', course), 'metadata cleanup');
