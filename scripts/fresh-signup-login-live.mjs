@@ -64,6 +64,41 @@ try {
     assert.equal(login.body.accountRole, 'student');
     assert(login.body.session.access_token && login.body.session.refresh_token);
     console.log('PASS: real HTTP signup -> login -> matching student session');
+    // Exercise the browser's restricted student role, not the admin key.
+    const courseId = `fake-progress-${id}`;
+    const learner = createClient(origin, publishable, {
+        accessToken: async () => login.body.session.access_token,
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: (input, options = {}) => {
+            const url = new URL(typeof input === 'string' ? input : input.url ?? input);
+            assert.equal(url.origin, origin);
+            assert.equal(url.pathname, '/rest/v1/user_course_progress');
+            assert(['GET', 'POST', 'PATCH'].includes(options.method || 'GET'));
+            if (options.method !== 'POST') {
+                assert.equal(url.searchParams.get('user_id'), `eq.${authId}`);
+                assert.equal(url.searchParams.get('course_id'), `eq.${courseId}`);
+            } else {
+                const payload = JSON.parse(options.body);
+                assert.equal(payload.user_id, authId);
+                assert.equal(payload.course_id, courseId);
+            }
+            assert(++calls < 50, 'Request cap');
+            return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(20000) });
+        } },
+    });
+    const updateProgress = payload => learner.from('user_course_progress').update(payload)
+        .eq('user_id', authId).eq('course_id', courseId).select('course_id');
+    assert.deepEqual(await ok(updateProgress({ completed_lessons: ['fake-one'], progress: 25 })), []);
+    await ok(learner.from('user_course_progress').insert({
+        user_id: authId, course_id: courseId, completed_lessons: ['fake-one'], progress: 25,
+    }));
+    assert.equal((await ok(updateProgress({ completed_lessons: ['fake-one', 'fake-two'], progress: 50 }))).length, 1);
+    const savedProgress = await ok(learner.from('user_course_progress')
+        .select('completed_lessons,progress,updated_at').eq('user_id', authId).eq('course_id', courseId).single());
+    assert.deepEqual(savedProgress.completed_lessons, ['fake-one', 'fake-two']);
+    assert.equal(savedProgress.progress, 50);
+    assert(Number.isFinite(Date.parse(savedProgress.updated_at)));
+    console.log('PASS: student-role progress insert -> update -> reload, server timestamp retained');
     assert.equal((await post('login', { name, pin: '0000' })).status, 401);
     await ok(admin.from('students').update({ status: 'deactivated' }).eq('id', id));
     const disabled = await post('login', { name, pin: '2468' });

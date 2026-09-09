@@ -49,12 +49,26 @@ export function useStudyProgress(userId: string | undefined, courseId: string) {
         if (!userId) return { savedToCloud: false, savedLocally: localSaved };
         const persist = async () => {
             try {
-                const { error } = await supabase.from("user_course_progress").upsert({
-                    user_id: userId, course_id: courseId, completed_lessons: [...next],
+                const patch = {
+                    completed_lessons: [...next],
                     ...(totalUnits && totalUnits > 0 ? { progress: Math.min(100, Math.round(next.size / totalUnits * 100)) } : {}),
-                    updated_at: new Date().toISOString(),
-                }, { onConflict: "user_id,course_id" });
-                return !error;
+                };
+                // Identity and timestamps are not writable update columns in fresh mode.
+                const updateExisting = () => supabase.from("user_course_progress")
+                    .update(patch).eq("user_id", userId).eq("course_id", courseId).select("course_id");
+                const updated = await updateExisting();
+                if (updated.error) return false;
+                if (updated.data?.length === 1 && updated.data[0].course_id === courseId) return true;
+                if (!Array.isArray(updated.data) || updated.data.length !== 0) return false;
+
+                const inserted = await supabase.from("user_course_progress")
+                    .insert({ user_id: userId, course_id: courseId, ...patch }).select("course_id");
+                if (inserted.error?.code === "23505") {
+                    // Another request may have created this course after our empty update.
+                    const retried = await updateExisting();
+                    return !retried.error && retried.data?.length === 1 && retried.data[0].course_id === courseId;
+                }
+                return !inserted.error && inserted.data?.length === 1 && inserted.data[0].course_id === courseId;
             } catch { return false; }
         };
         const pending = writeQueue.current.then(persist, persist);
