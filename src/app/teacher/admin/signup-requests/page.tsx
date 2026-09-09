@@ -53,10 +53,12 @@ export default function SignupRequestsPage() {
         setLoading(true);
         try {
             const res = await fetch("/api/teacher/signup-requests");
+            if (!res.ok) throw new Error("조회 실패");
             const data = await res.json();
             setRequests(data.requests || []);
         } catch {
             setRequests([]);
+            setToast({ msg: "가입 요청을 불러오지 못했습니다. 다시 시도해주세요.", type: "error" });
         }
         setLoading(false);
     }, []);

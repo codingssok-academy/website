@@ -10,10 +10,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireTeacher } from "@/lib/auth-teacher";
+import { createClient } from "@/lib/supabase/server";
+import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
 
 export async function GET() {
     const auth = await requireTeacher();
     if (!auth.ok) return auth.response;
+
+    if (usesHashedStudentAccessCodes()) {
+        if (auth.role !== "admin") return NextResponse.json({ error: "관리자 권한이 필요합니다." }, { status: 403 });
+        const client = await createClient();
+        const { data, error } = await client.rpc("growth_api_signup_requests");
+        if (error) return NextResponse.json({ error: "가입 요청 조회에 실패했습니다." }, { status: 500 });
+        const requests = data ?? [];
+        return NextResponse.json({ requests, pendingCount: requests.length });
+    }
 
     const admin = createAdminClient();
     if (!admin) return NextResponse.json({ error: "서버 설정을 확인해주세요." }, { status: 503 });
@@ -80,11 +91,15 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "action은 approve 또는 reject" }, { status: 400 });
     }
 
-    const admin = createAdminClient();
+    const fresh = usesHashedStudentAccessCodes();
+    if (fresh && auth.role !== "admin") return NextResponse.json({ error: "관리자 권한이 필요합니다." }, { status: 403 });
+    const admin = fresh ? await createClient() : createAdminClient();
     if (!admin) return NextResponse.json({ error: "서버 설정 오류" }, { status: 500 });
 
     try {
-        const { error } = action === "approve"
+        const { error } = fresh
+            ? await admin.rpc("growth_api_decide_signup", { p_user_id: userId, p_action: action })
+            : action === "approve"
             ? await admin.rpc("approve_student", { p_user_id: userId, p_approver_note: null })
             : await admin.rpc("reject_student", { p_user_id: userId });
         if (error) {
