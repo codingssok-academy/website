@@ -31,7 +31,7 @@ const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Referrer-Policy', 'same-origin');
     if (req.headers.host !== '127.0.0.1:3051') { res.writeHead(403).end(); return; }
     const page = text => `<!doctype html><html lang="ko"><meta name="viewport" content="width=device-width,initial-scale=1"><title>코딩쏙 관리자 설정</title><style>body{font:16px sans-serif;background:#f1f5f9;color:#172554;margin:0;padding:24px}main{max-width:440px;margin:40px auto;background:white;padding:28px;border-radius:16px}input,button{box-sizing:border-box;width:100%;min-height:48px;font-size:18px;margin:10px 0;padding:10px}button{background:#2563eb;color:white;border:0;border-radius:8px}p{line-height:1.6}</style><main>${text}</main></html>`;
     if (req.method === 'GET' && req.url === '/') {
