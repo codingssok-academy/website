@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdminClient }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
 
-import { DELETE, GET, POST } from "./route";
+import { DELETE, GET, POST, PATCH } from "./route";
 
 function request(body: unknown) {
     return new NextRequest("https://www.codingssok.com/api/teacher/parent-codes", {
@@ -46,13 +46,11 @@ describe("parent code administration in fresh database mode", () => {
             created_at: "2026-01-01T00:00:00.000Z",
             updated_at: "2026-01-01T00:00:00.000Z",
         };
-        const studentUpdate = vi.fn((payload: Record<string, unknown>) => ({
-            eq: vi.fn(() => ({
-                select: vi.fn(() => ({
-                    single: vi.fn().mockResolvedValue({ data: { ...student, ...payload }, error: null }),
-                })),
-            })),
-        }));
+        const studentUpdate = vi.fn((payload: Record<string, unknown>) => {
+            const chain = { eq: vi.fn(), select: vi.fn(() => ({ single: vi.fn().mockResolvedValue({ data: { ...student, ...payload }, error: null }) })) };
+            chain.eq.mockReturnValue(chain);
+            return chain;
+        });
         let selectCount = 0;
         const studentSelect = vi.fn(() => {
             selectCount += 1;
@@ -77,7 +75,7 @@ describe("parent code administration in fresh database mode", () => {
         };
         mocks.createAdminClient.mockReturnValue(admin);
 
-        const response = await POST(request({ name: "테스트학생", pin: "54321" }));
+        const response = await PATCH(request({ name: "테스트학생", studentId, pin: "54321" }));
         const body = await response.json();
 
         expect(response.status).toBe(200);

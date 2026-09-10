@@ -31,6 +31,7 @@ type FormState = {
 };
 
 const EMPTY_FORM: FormState = { name: "", pin: "", school: "", grade: "", className: "" };
+type ArchivedStudent = { id: string; name: string; school: string | null; grade: string | null; updated_at: string | null };
 
 export default function ParentCodeAdminPage() {
     const { loading: studentsLoading } = useAdmin();
@@ -39,6 +40,7 @@ export default function ParentCodeAdminPage() {
     const [saving, setSaving] = useState("");
     const [search, setSearch] = useState("");
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
+    const [registrationChoice, setRegistrationChoice] = useState<{ body: Record<string, unknown>; students: ArchivedStudent[] } | null>(null);
     const [groupNames, setGroupNames] = useState("");
     const [groupPin, setGroupPin] = useState("");
     const [editingRow, setEditingRow] = useState<ParentCodeRow | null>(null);
@@ -168,6 +170,10 @@ export default function ParentCodeAdminPage() {
                 body: JSON.stringify(body),
             });
             const data = await res.json();
+            if (res.status === 409 && data.code === "REGISTRATION_CHOICE_REQUIRED" && actionKey === "issue") {
+                setRegistrationChoice({ body, students: data.archivedStudents || [] });
+                return null;
+            }
             if (!res.ok || !data.success) throw new Error(data.error || "처리하지 못했습니다.");
             setRows(data.rows || []);
             setCanMutate(data.canMutate !== false);
@@ -197,6 +203,7 @@ export default function ParentCodeAdminPage() {
             setError("학생 이름을 입력해주세요.");
             return;
         }
+        setRegistrationChoice(null);
         const result = await requestJson(
             "POST",
             { name, pin: form.pin, school: form.school, grade: form.grade, className: form.className },
@@ -206,11 +213,18 @@ export default function ParentCodeAdminPage() {
         if (result) setForm(EMPTY_FORM);
     };
 
+    const confirmRegistration = async (registrationMode: "new" | "restore", studentId?: string) => {
+        if (!registrationChoice || saving) return;
+        const result = await requestJson("POST", { ...registrationChoice.body, registrationMode, studentId },
+            registrationMode === "new" ? "이전 기록과 분리하여 새 학생으로 등록했습니다." : "이전 학생 기록을 복원했습니다. 학생은 회원가입에서 로그인 비밀번호를 다시 설정해주세요.", "issue");
+        if (result) { setRegistrationChoice(null); setForm(EMPTY_FORM); }
+    };
+
     const reissueCode = (row: ParentCodeRow) => {
         if (!window.confirm(`${row.name} 학부모 인증번호를 재발급할까요?\n기존 번호는 사용할 수 없게 됩니다. 새 번호를 학부모님께 다시 전달해주세요.`)) return;
         return requestJson(
             "PATCH",
-            { name: row.name, school: row.school, grade: row.grade, className: row.className },
+            { studentId: row.studentId, name: row.name, school: row.school, grade: row.grade, className: row.className },
             `${row.name} 인증번호를 새로 발급했습니다.`,
             `reissue-${row.name}`,
         );
@@ -233,7 +247,7 @@ export default function ParentCodeAdminPage() {
         }
         const result = await requestJson(
             "POST",
-            { action: secureMode ? "edit" : undefined, name, pin, school: editForm.school, grade: editForm.grade, className: editForm.className },
+            { action: secureMode ? "edit" : undefined, studentId: editingRow.studentId, name, pin, school: editForm.school, grade: editForm.grade, className: editForm.className },
             `${name} 학생 정보를 수정했습니다.`,
             `edit-${editingRow.name}`,
         );
@@ -467,6 +481,21 @@ export default function ParentCodeAdminPage() {
                         </button>
                     </div>
                     <p className="hint">{secureMode ? "번호 확인과 안내문 복사는 아래 목록에서 할 수 있습니다. 번호 변경은 재발급 버튼을 이용해주세요." : "인증번호를 바꾸면 기존 앱 세션은 다음 조회부터 인증이 풀리고, 새 번호로 다시 인증해야 합니다."}</p>
+                </section>
+            )}
+
+            {registrationChoice && (
+                <section className="panel edit-panel" aria-label="재등록 방식 선택" role="alert">
+                    <div className="panel-title">{String(registrationChoice.body.name)} 학생의 이전 기록이 있습니다</div>
+                    <p className="hint">새로 시작하면 기존 기록은 보관하고 새 학생으로 등록합니다. 복원하면 선택한 학생의 학습·출결·피드백 기록이 이어집니다.</p>
+                    <button className="primary-btn" disabled={!!saving} onClick={() => void confirmRegistration("new")}>새 학습 기록으로 시작</button>
+                    {registrationChoice.students.map(student => (
+                        <div key={student.id} style={{ marginTop: 12 }}>
+                            <span>{[student.name, student.school, student.grade, student.updated_at ? `보관 ${student.updated_at.slice(0, 10)}` : null].filter(Boolean).join(" · ")} </span>
+                            <button className="outline-btn" disabled={!!saving} onClick={() => void confirmRegistration("restore", student.id)}>이 학생의 이전 기록 복원</button>
+                        </div>
+                    ))}
+                    <button className="outline-btn" disabled={!!saving} onClick={() => setRegistrationChoice(null)} style={{ marginTop: 12 }}>취소</button>
                 </section>
             )}
 

@@ -10,6 +10,7 @@ export interface ParentSessionPayload {
     studentId: string
     studentIds?: string[]
     studentNames?: string[]
+    studentVersions?: Record<string, string>
     parentPin?: string
     parentName: string
     issuedAt: number
@@ -47,6 +48,7 @@ export function createParentSessionToken(input: {
     studentId: string
     studentIds?: string[]
     studentNames?: string[]
+    studentVersions?: Record<string, string>
     parentPin?: string | null
     parentName?: string | null
 }) {
@@ -58,6 +60,7 @@ export function createParentSessionToken(input: {
         studentId: input.studentId,
         studentIds: input.studentIds?.filter(Boolean).slice(0, 5),
         studentNames: input.studentNames?.map(name => name.trim()).filter(Boolean).slice(0, 5),
+        studentVersions: input.studentVersions,
         parentPin: /^\d{5}$/.test(parentPin) ? parentPin : undefined,
         parentName: (input.parentName || '').trim().slice(0, 60),
         issuedAt: now,

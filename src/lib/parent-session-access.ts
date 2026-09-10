@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { PIN_COURSE } from "@/lib/parent-auth";
 import type { ParentSessionPayload } from "@/lib/parent-session";
 import { usesHashedStudentAccessCodes } from "@/lib/student-access-codes";
+import { isCurrentParentStudentSession } from "@/lib/parent-session-version";
 
 type StudentAccessRow = {
     id: string;
@@ -9,6 +10,7 @@ type StudentAccessRow = {
     pin?: string | null;
     status?: string | null;
     auth_user_id?: string | null;
+    updated_at?: string | null;
 };
 
 type ProfileAccessRow = {
@@ -81,14 +83,14 @@ export async function canParentSessionReadStudent(
         const allowedIds = unique([session.studentId, ...(session.studentIds || [])]);
         const { data, error } = await supabase
             .from("students")
-            .select("id, name, status")
+            .select("id, name, status, updated_at")
             .in("id", allowedIds);
         if (error) return false;
 
         return ((data || []) as StudentAccessRow[]).some(row => (
             allowedIds.includes(row.id)
             && normalizeParentAccessName(row.name) === normalizedName
-            && row.status === "active"
+            && isCurrentParentStudentSession(session, row)
         ));
     }
 

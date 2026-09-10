@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { generateParentPin, PIN_COURSE } from '@/lib/parent-auth'
 import { callParentPortalEdge } from '@/lib/parent-edge'
 import { loadAdminParentCodeDisplay } from '@/lib/parent-code-display'
+import { deactivateFreshStudent, StudentLifecycleError } from '@/lib/student-lifecycle'
 import { REFERENCE_PARENT_CODES, buildReferenceParentCodeRows, findReferenceParentCode } from '@/lib/parent-code-reference'
 import {
     buildParentCodeRows,
@@ -24,7 +25,6 @@ import {
 import {
     issueHashedStudentAccessCode,
     loadHashedStudentAccessCodeStatuses,
-    revokeHashedStudentAccessCode,
     usesHashedStudentAccessCodes,
 } from '@/lib/student-access-codes'
 
@@ -398,6 +398,12 @@ async function loadHashedResponse(adminClient: AdminClient, actor: unknown) {
     }
 }
 
+class RegistrationChoiceRequired extends StudentLifecycleError {
+    constructor(public archivedStudents: Array<Pick<HashedStudentRow, 'id' | 'name' | 'school' | 'grade' | 'updated_at'>>) {
+        super('이전 기록이 있습니다. 새로 시작할지, 이전 기록을 복원할지 선택해주세요.')
+    }
+}
+
 async function upsertHashedParentCode(input: {
     adminClient: AdminClient
     name: string
@@ -405,6 +411,9 @@ async function upsertHashedParentCode(input: {
     school?: string
     grade?: string
     className?: string
+    studentId?: string
+    registrationMode?: 'new' | 'restore'
+    registering?: boolean
 }) {
     assertName(input.name)
     if (input.pin !== undefined) assertPin(input.pin)
@@ -414,8 +423,40 @@ async function upsertHashedParentCode(input: {
         .select(HASHED_STUDENT_COLUMNS)
     if (listError) throw new Error(listError.message)
 
-    const existing = ((students || []) as HashedStudentRow[])
-        .find(student => normalizeName(student.name) === input.name) || null
+    const roster = (students || []) as HashedStudentRow[]
+    const namesakes = roster.filter(student => normalizeName(student.name) === input.name)
+    if (input.registering && !input.registrationMode && namesakes.length) {
+        if (namesakes.some(student => student.status !== 'deactivated')) {
+            throw new StudentLifecycleError('이미 등록된 학생입니다. 목록에서 정보 수정 또는 번호 재발급을 선택해주세요.')
+        }
+        throw new RegistrationChoiceRequired(namesakes.map(({ id, name, school, grade, updated_at }) => ({ id, name, school, grade, updated_at })))
+    }
+    let existing: HashedStudentRow | null = null
+    if (input.registering && input.registrationMode === 'new') {
+        if (namesakes.some(student => student.status !== 'deactivated')) {
+            throw new StudentLifecycleError('같은 이름의 재원 학생이 있습니다. 기존 학생 정보를 먼저 확인해주세요.')
+        }
+    } else if (input.registering && input.registrationMode === 'restore') {
+        existing = roster.find(student => student.id === input.studentId) || null
+        if (!existing || normalizeName(existing.name) !== input.name || existing.status !== 'deactivated') {
+            throw new StudentLifecycleError('복원할 학생 정보가 변경되었습니다. 다시 조회해주세요.')
+        }
+        if (namesakes.some(student => student.status !== 'deactivated')) {
+            throw new StudentLifecycleError('같은 이름의 재원 학생이 있어 복원할 수 없습니다.')
+        }
+    } else {
+        const matches = input.studentId ? roster.filter(student => student.id === input.studentId)
+            : namesakes.filter(student => student.status !== 'deactivated')
+        if (matches.length > 1) throw new StudentLifecycleError('같은 이름의 학생이 여러 명입니다. 수정할 학생을 직접 선택해주세요.')
+        existing = matches[0] || null
+        if (input.studentId && (!existing || normalizeName(existing.name) !== input.name)) {
+            throw new StudentLifecycleError('선택한 학생 정보를 찾지 못했습니다.', 404)
+        }
+        if (existing?.status === 'deactivated' || (!existing && namesakes.length)) {
+            throw new StudentLifecycleError('보관 중인 학생입니다. 학생 등록에서 새로 시작 또는 이전 기록 복원을 선택해주세요.')
+        }
+        if (!input.registering && !existing) throw new StudentLifecycleError('등록된 학생을 찾지 못했습니다.', 404)
+    }
     const payload = {
         name: input.name,
         school: input.school !== undefined ? input.school || null : existing?.school || null,
@@ -424,8 +465,9 @@ async function upsertHashedParentCode(input: {
         status: input.pin ? 'active' : existing?.status || 'pending',
         updated_at: new Date().toISOString(),
     }
-    const query = existing
-        ? input.adminClient.from('students').update(payload).eq('id', existing.id).select(HASHED_STUDENT_COLUMNS).single()
+    let update = existing ? input.adminClient.from('students').update(payload).eq('id', existing.id).eq('status', existing.status) : null
+    if (update && existing?.updated_at) update = update.eq('updated_at', existing.updated_at)
+    const query = update ? update.select(HASHED_STUDENT_COLUMNS).single()
         : input.adminClient.from('students').insert(payload).select(HASHED_STUDENT_COLUMNS).single()
     const { data, error } = await query
     if (error || !data) throw new Error(error?.message || '학생 정보를 저장하지 못했습니다.')
@@ -499,6 +541,11 @@ export async function POST(request: NextRequest) {
             const grade = typeof body?.grade === 'string' ? body.grade.trim().slice(0, 20) : ''
             const className = typeof body?.className === 'string' ? body.className.trim().slice(0, 60) : ''
             const isInformationOnly = body?.action === 'edit'
+            const studentId = typeof body?.studentId === 'string' ? body.studentId.trim() : ''
+            const registrationMode = body?.registrationMode
+            if (registrationMode !== undefined && !['new', 'restore'].includes(registrationMode)) {
+                throw new StudentLifecycleError('등록 방식을 다시 선택해주세요.', 400)
+            }
             const pin = isInformationOnly ? undefined : normalizePin(body?.pin) || generateParentPin()
             await upsertHashedParentCode({
                 adminClient: context.adminClient,
@@ -507,6 +554,9 @@ export async function POST(request: NextRequest) {
                 school,
                 grade,
                 className,
+                studentId,
+                registering: !isInformationOnly,
+                registrationMode,
             })
             return NextResponse.json({
                 ...await loadHashedResponse(context.adminClient, context.user),
@@ -559,8 +609,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(await loadDatabaseResponse())
     } catch (error) {
         return NextResponse.json(
-            { success: false, error: error instanceof Error ? error.message : '학부모 코드를 발급하지 못했습니다.' },
-            { status: 500 },
+            { success: false, error: error instanceof Error ? error.message : '학부모 코드를 발급하지 못했습니다.',
+                ...(error instanceof RegistrationChoiceRequired ? { code: 'REGISTRATION_CHOICE_REQUIRED', archivedStudents: error.archivedStudents } : {}) },
+            { status: error instanceof StudentLifecycleError ? error.status : 500 },
         )
     }
 }
@@ -606,7 +657,8 @@ export async function PATCH(request: NextRequest) {
             const school = typeof body?.school === 'string' ? body.school.trim().slice(0, 40) : ''
             const grade = typeof body?.grade === 'string' ? body.grade.trim().slice(0, 20) : ''
             const className = typeof body?.className === 'string' ? body.className.trim().slice(0, 60) : ''
-            await upsertHashedParentCode({ adminClient: context.adminClient, name, pin, school, grade, className })
+            await upsertHashedParentCode({ adminClient: context.adminClient, name, pin, school, grade, className,
+                studentId: typeof body?.studentId === 'string' ? body.studentId.trim() : '' })
             return NextResponse.json({
                 ...await loadHashedResponse(context.adminClient, context.user),
                 issuedCode: pin,
@@ -671,7 +723,7 @@ export async function PATCH(request: NextRequest) {
     } catch (error) {
         return NextResponse.json(
             { success: false, error: error instanceof Error ? error.message : '학부모 코드를 변경하지 못했습니다.' },
-            { status: 500 },
+            { status: error instanceof StudentLifecycleError ? error.status : 500 },
         )
     }
 }
@@ -710,29 +762,7 @@ export async function DELETE(request: NextRequest) {
             if (!existing) {
                 return NextResponse.json({ success: false, error: '학생을 찾지 못했습니다.' }, { status: 404 })
             }
-            const linkedProfileIds = [...new Set([existing.auth_user_id, existing.profile_id].filter((id): id is string => Boolean(id)))]
-            if (linkedProfileIds.length > 0) {
-                const { data: profiles, error: profileError } = await context.adminClient
-                    .from('profiles')
-                    .select('role')
-                    .in('id', linkedProfileIds)
-                if (profileError) throw new Error('연결된 계정 권한을 확인하지 못했습니다.')
-                if ((profiles || []).some(profile => profile.role === 'admin' || profile.role === 'teacher')) {
-                    return NextResponse.json(
-                        { success: false, error: '관리자와 교사 계정은 학생 명부에서 삭제할 수 없습니다.' },
-                        { status: 400 },
-                    )
-                }
-            }
-            const { error: updateError } = await context.adminClient
-                .from('students')
-                .update({ status: 'deactivated', updated_at: new Date().toISOString() })
-                .eq('id', existing.id)
-            if (updateError) throw new Error(updateError.message)
-            await Promise.all([
-                revokeHashedStudentAccessCode(context.adminClient, { studentId: existing.id, purpose: 'parent_access' }),
-                revokeHashedStudentAccessCode(context.adminClient, { studentId: existing.id, purpose: 'student_login' }),
-            ])
+            await deactivateFreshStudent(context.adminClient, existing)
             return NextResponse.json(await loadHashedResponse(context.adminClient, context.user), { headers: NO_STORE_HEADERS })
         }
 
@@ -809,7 +839,7 @@ export async function DELETE(request: NextRequest) {
     } catch (error) {
         return NextResponse.json(
             { success: false, error: error instanceof Error ? error.message : '학부모 코드를 삭제하지 못했습니다.' },
-            { status: 500 },
+            { status: error instanceof StudentLifecycleError ? error.status : 500 },
         )
     }
 }

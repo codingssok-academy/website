@@ -20,6 +20,29 @@ const fakeRow = {
 const response = (data: Record<string, unknown>) => ({ ok: true, json: async () => ({ success: true, secureMode: true, canMutate: true, ...data }) });
 
 describe("parent code display and copyable guide", () => {
+    it.each(["new", "restore", "cancel"])("waits for an explicit re-registration choice (%s)", async mode => {
+        const fetch = vi.fn().mockResolvedValueOnce(response({ rows: [] }))
+            .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ success: false, code: "REGISTRATION_CHOICE_REQUIRED", archivedStudents: [{ id: "fake-archived-id", name: "가짜학생", school: "가짜초", grade: "2", updated_at: "2026-09-01T00:00:00Z" }] }) })
+            .mockResolvedValue(response({ rows: [fakeRow] }));
+        vi.stubGlobal("fetch", fetch);
+        render(<ParentCodeAdminPage />);
+        await waitFor(() => expect(screen.getByRole("button", { name: "코드 발급" })).toBeEnabled());
+        fireEvent.change(screen.getByPlaceholderText("학생 이름"), { target: { value: "가짜학생" } });
+        fireEvent.click(screen.getByRole("button", { name: "코드 발급" }));
+        const panel = await screen.findByRole("alert", { name: "재등록 방식 선택" });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        if (mode === "cancel") {
+            fireEvent.click(within(panel).getByRole("button", { name: "취소" }));
+            expect(fetch).toHaveBeenCalledTimes(2);
+            return;
+        }
+        fireEvent.click(within(panel).getByRole("button", { name: mode === "new" ? "새 학습 기록으로 시작" : "이 학생의 이전 기록 복원" }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+        expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ name: "가짜학생", registrationMode: mode,
+            ...(mode === "restore" ? { studentId: "fake-archived-id" } : {}) });
+        await waitFor(() => expect(screen.queryByRole("alert", { name: "재등록 방식 선택" })).toBeNull());
+    });
+
     it("confirms roster removal, sends the selected student ID, and keeps it removed after refresh", async () => {
         const nativeConfirm = vi.spyOn(window, "confirm");
         const fetch = vi.fn().mockResolvedValueOnce(response({ rows: [fakeRow] }))

@@ -64,7 +64,7 @@ describe("parent session route in fresh database mode", () => {
             error: null,
         });
         const maybeSingle = vi.fn().mockResolvedValue({
-            data: { id: studentId, name: "테스트학생", status: "active" },
+            data: { id: studentId, name: "테스트학생", status: "active", updated_at: "2026-09-01T00:00:00Z" },
             error: null,
         });
         const admin = {
@@ -95,6 +95,7 @@ describe("parent session route in fresh database mode", () => {
             studentId,
             studentIds: [studentId],
             studentNames: ["테스트학생"],
+            studentVersions: { [studentId]: "2026-09-01T00:00:00Z" },
             parentName: "테스트학생",
         });
         expect(mocks.getNotionParentAccess).not.toHaveBeenCalled();

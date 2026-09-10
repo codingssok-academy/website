@@ -69,7 +69,7 @@ describe("fresh parent dashboard growth connection", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://fresh-test.invalid");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fake-service-key-for-unit-test");
     vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
-    mocks.verifyParentSessionToken.mockReturnValue({ studentId: "student-1", studentNames: ["가짜학생"], parentName: "가짜학생" });
+    mocks.verifyParentSessionToken.mockReturnValue({ studentId: "student-1", studentNames: ["가짜학생"], parentName: "가짜학생", studentVersions: { "student-1": "2026-09-01T00:00:00Z" } });
     mocks.canParentSessionReadStudent.mockResolvedValue(true);
     mocks.rateLimit.mockResolvedValue({ success: true, remaining: 59 });
   });
@@ -102,7 +102,7 @@ describe("fresh parent dashboard growth connection", () => {
       if (table === "profiles") {
         data = [{ id: "student-auth-1", display_name: "가짜학생", total_xp: 30, level: 1, role: "student", avatar_url: null }];
       } else if (table === "students") {
-        data = [{ id: "student-1", name: "가짜학생", auth_user_id: "student-auth-1", school: "가짜초", grade: "1학년", class: "공통기초반", status: "active" }];
+        data = [{ id: "student-1", name: "가짜학생", auth_user_id: "student-auth-1", school: "가짜초", grade: "1학년", class: "공통기초반", status: "active", updated_at: "2026-09-01T00:00:00Z" }];
       } else if (table === "user_progress") {
         data = { xp: 30, level: 1, streak: 0, best_streak: 0, tier: "Iron", accuracy: 0, total_code_runs: 0, total_problems: 0, last_active_date: null, tier_points: 0 };
       } else if (table === "student_growth_records") {

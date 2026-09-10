@@ -24,6 +24,7 @@ type StudentAccount = {
     authCreatedAt: string | null;
     lastSignInAt: string | null;
     canDeleteAccount: boolean;
+    deleteIncludesParent?: boolean;
     deleteRecommended?: boolean;
     recommendationReason?: string | null;
 };
@@ -106,6 +107,7 @@ export default function StudentAccountsPage() {
     const [query, setQuery] = useState("");
     const [loading, setLoading] = useState(true);
     const [actingId, setActingId] = useState<string | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<StudentAccount | null>(null);
     const [infoDrafts, setInfoDrafts] = useState<Record<string, InfoDraft>>({});
     const [loginPinDrafts, setLoginPinDrafts] = useState<LoginPinDraft>({});
     const [message, setMessage] = useState<{ type: "ok" | "error" | "info"; text: string } | null>(null);
@@ -276,11 +278,7 @@ export default function StudentAccountsPage() {
     };
 
     const deleteAccount = async (student: StudentAccount) => {
-        if (!student.accountLinked) return;
-        const ok = window.confirm(
-            `${student.name} 로그인 계정을 해제할까요?\n\n학부모 인증번호와 학생 기록은 유지하고, 로그인 계정 연결만 제거합니다.`,
-        );
-        if (!ok) return;
+        if (actingId || !student.canDeleteAccount) return;
 
         setActingId(student.id);
         setMessage(null);
@@ -294,7 +292,10 @@ export default function StudentAccountsPage() {
             if (!res.ok || !data.success) throw new Error(data.error || "계정 삭제 실패");
             setStudents(data.students || []);
             if (data.stats) setStats(data.stats);
-            setMessage({ type: "ok", text: `${student.name} 로그인 계정을 해제했습니다.` });
+            setMessage({ type: "ok", text: student.deleteIncludesParent
+                ? `${student.name} 학생과 학부모 포털 접근을 해제했습니다. 기존 기록은 보관됩니다.`
+                : `${student.name} 로그인 계정을 해제했습니다.` });
+            setDeleteTarget(null);
         } catch (error) {
             setMessage({ type: "error", text: error instanceof Error ? error.message : "계정 삭제 실패" });
         } finally {
@@ -321,6 +322,17 @@ export default function StudentAccountsPage() {
             </section>
 
             {message && <div className={`notice ${message.type}`}>{message.text}</div>}
+
+            {deleteTarget && (
+                <section className="notice info" aria-label="학생 삭제 확인" role="alert">
+                    <strong>{deleteTarget.name} {deleteTarget.deleteIncludesParent ? "학생을 삭제할까요?" : "로그인 계정을 해제할까요?"}</strong>
+                    <p>{deleteTarget.deleteIncludesParent
+                        ? "학생 로그인과 해당 학생의 학부모 포털 접근을 함께 중단합니다. 학습·출결·피드백 기록은 보관되며 다른 형제자매의 연결은 유지됩니다."
+                        : "로그인 계정 연결만 제거하며 학생 기록은 보관됩니다."}</p>
+                    <button disabled={!!actingId} onClick={() => void deleteAccount(deleteTarget)}>삭제 확인</button>{" "}
+                    <button disabled={!!actingId} onClick={() => setDeleteTarget(null)}>취소</button>
+                </section>
+            )}
 
             <section className="toolbar">
                 <div className="filters">
@@ -458,10 +470,10 @@ export default function StudentAccountsPage() {
                                     )}
                                     <button
                                         className="danger"
-                                        onClick={() => deleteAccount(student)}
+                                        onClick={() => { setMessage(null); setDeleteTarget(student); window.scrollTo({ top: 0, behavior: "smooth" }); }}
                                         disabled={acting || !student.canDeleteAccount}
                                     >
-                                        계정 해제
+                                        {student.deleteIncludesParent ? "학생 삭제" : "계정 해제"}
                                     </button>
                                     {canEditInfo && (
                                         <button

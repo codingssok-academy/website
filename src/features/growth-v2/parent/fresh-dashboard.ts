@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ParentSessionPayload } from "@/lib/parent-session";
+import { isCurrentParentStudentSession } from "@/lib/parent-session-version";
 
 export type FreshDashboardStudent = {
     id: string;
@@ -9,9 +10,10 @@ export type FreshDashboardStudent = {
     grade: string | null;
     class: string | null;
     status: string;
+    updated_at?: string | null;
 };
 
-const STUDENT_FIELDS = "id,name,auth_user_id,school,grade,class,status";
+const STUDENT_FIELDS = "id,name,auth_user_id,school,grade,class,status,updated_at";
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, "");
 
 // The parent PIN session is not a Supabase user session. Resolve its signed IDs
@@ -32,7 +34,7 @@ export async function resolveFreshDashboardStudent(
             .select(STUDENT_FIELDS).in("id", allowedIds).eq("status", "active");
         if (error) throw new Error("fresh parent student lookup failed");
         const matches = ((data || []) as FreshDashboardStudent[]).filter(student =>
-            allowedIds.includes(student.id) && student.status === "active"
+            allowedIds.includes(student.id) && isCurrentParentStudentSession(session, student)
             && normalizeName(student.name) === normalizedName);
         return matches.length === 1 ? matches[0] : null;
     }

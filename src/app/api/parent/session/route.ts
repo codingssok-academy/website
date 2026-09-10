@@ -195,11 +195,11 @@ export async function POST(req: NextRequest) {
 
             const { data: student, error } = await adminClient
                 .from("students")
-                .select("id,name,status")
+                .select("id,name,status,updated_at")
                 .eq("id", verified[0].studentId)
                 .maybeSingle();
             if (error) throw new Error(error.message);
-            if (!student || student.status !== "active") {
+            if (!student || student.status !== "active" || !student.updated_at) {
                 return NextResponse.json(
                     { success: false, error: "학생 이름 또는 학부모 인증번호가 맞지 않습니다." },
                     { status: 401, headers: NO_STORE_HEADERS },
@@ -207,10 +207,15 @@ export async function POST(req: NextRequest) {
             }
 
             const canonicalName = normalizeParentAccessName(student.name);
+            const confirmed = await verifyHashedStudentAccessCode(adminClient, {
+                studentName, purpose: "parent_access", code: pin,
+            });
+            if (confirmed.length !== 1 || confirmed[0].studentId !== student.id) return authExpiredResponse(401);
             const token = createParentSessionToken({
                 studentId: student.id,
                 studentIds: [student.id],
                 studentNames: [canonicalName],
+                studentVersions: { [student.id]: student.updated_at },
                 parentName: canonicalName,
             });
             const response = NextResponse.json({

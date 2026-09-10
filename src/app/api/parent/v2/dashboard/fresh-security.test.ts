@@ -33,7 +33,7 @@ function makeBuilder(data: unknown, error: unknown = null) {
     return builder;
 }
 
-const student = { id: "student-1", name: "가짜학생", auth_user_id: "auth-1", school: "가짜초", grade: "1학년", class: "공통기초반", status: "active" };
+const student = { id: "student-1", name: "가짜학생", auth_user_id: "auth-1", school: "가짜초", grade: "1학년", class: "공통기초반", status: "active", updated_at: "2026-09-01T00:00:00Z" };
 const growth = {
     id: "growth-current", class_snapshot: "가짜 공통기초반", learned_concepts: "가짜 반복문",
     strengths: "가짜 강점", next_goal: "가짜 다음 목표", lesson_summary: "가짜 수업 요약",
@@ -76,7 +76,7 @@ describe("fresh parent dashboard safety", () => {
         vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://fresh-test.invalid");
         vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fake-unit-test-key");
         vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
-        mocks.verifyParentSessionToken.mockReturnValue({ studentId: "student-1", studentNames: ["가짜학생"], parentName: "가짜학생" });
+        mocks.verifyParentSessionToken.mockReturnValue({ studentId: "student-1", studentNames: ["가짜학생"], parentName: "가짜학생", studentVersions: { "student-1": student.updated_at } });
         mocks.rateLimit.mockResolvedValue({ success: true });
         mocks.createServerClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }) } });
     });
@@ -135,7 +135,7 @@ describe("fresh parent dashboard safety", () => {
     });
 
     it("denies ambiguous signed namesakes rather than picking the first", async () => {
-        mocks.verifyParentSessionToken.mockReturnValue({ studentId: "student-1", studentIds: ["student-2"], studentNames: ["가짜학생"] });
+        mocks.verifyParentSessionToken.mockReturnValue({ studentId: "student-1", studentIds: ["student-2"], studentNames: ["가짜학생"], studentVersions: { "student-1": student.updated_at, "student-2": student.updated_at } });
         fixture({ students: [student, { ...student, id: "student-2" }] });
         expect((await request()).status).toBe(403);
     });

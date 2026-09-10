@@ -1,6 +1,7 @@
 export const nativeFeedbackStudent = {
     id: "11111111-1111-4111-8111-111111111111", name: "가짜학생", status: "active",
     auth_user_id: null, school: null, grade: null, class: null,
+    updated_at: "2026-09-01T00:00:00Z",
 };
 export const nativeOtherStudentId = "22222222-2222-4222-8222-222222222222";
 export const nativeFeedbackId = "33333333-3333-4333-8333-333333333333";

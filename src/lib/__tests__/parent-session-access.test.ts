@@ -10,7 +10,7 @@ describe("parent session access in fresh database mode", () => {
         vi.stubEnv("SUPABASE_ACCESS_CODE_MODE", "hashed");
         const studentId = "11111111-1111-4111-8111-111111111111";
         const inQuery = vi.fn().mockResolvedValue({
-            data: [{ id: studentId, name: "테스트학생", status: "active" }],
+            data: [{ id: studentId, name: "테스트학생", status: "active", updated_at: "2026-09-01T00:00:00Z" }],
             error: null,
         });
         const supabase = {
@@ -23,6 +23,7 @@ describe("parent session access in fresh database mode", () => {
             studentId,
             studentIds: [studentId],
             studentNames: ["테스트학생"],
+            studentVersions: { [studentId]: "2026-09-01T00:00:00Z" },
             parentName: "테스트학생",
             issuedAt: Date.now(),
             expiresAt: Date.now() + 60_000,

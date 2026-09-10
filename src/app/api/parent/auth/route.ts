@@ -91,11 +91,11 @@ export async function POST(request: NextRequest) {
 
             const { data: student, error } = await adminClient
                 .from('students')
-                .select('id,name,status')
+                .select('id,name,status,updated_at')
                 .eq('id', verified[0].studentId)
                 .maybeSingle()
             if (error) throw new Error(error.message)
-            if (!student || student.status !== 'active') {
+            if (!student || student.status !== 'active' || !student.updated_at) {
                 return NextResponse.json(
                     { success: false, error: '학생 이름 또는 학부모 인증번호가 맞지 않습니다.' },
                     { status: 401 },
@@ -103,6 +103,12 @@ export async function POST(request: NextRequest) {
             }
 
             const studentName = normalizeName(student.name)
+            const confirmed = await verifyHashedStudentAccessCode(adminClient, {
+                studentName: name, purpose: 'parent_access', code: pin,
+            })
+            if (confirmed.length !== 1 || confirmed[0].studentId !== student.id) {
+                return NextResponse.json({ success: false, error: '학부모 인증번호가 변경되었습니다. 다시 로그인해주세요.' }, { status: 401 })
+            }
             const response = NextResponse.json({
                 success: true,
                 studentName,
@@ -114,6 +120,7 @@ export async function POST(request: NextRequest) {
                 studentId: student.id,
                 studentIds: [student.id],
                 studentNames: [studentName],
+                studentVersions: { [student.id]: student.updated_at },
                 parentName: studentName,
             }))
             return response

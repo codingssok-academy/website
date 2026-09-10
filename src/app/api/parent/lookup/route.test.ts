@@ -38,7 +38,7 @@ function fixture(options: { students?: unknown; studentError?: unknown; records?
     mocks.createAdminClient.mockReturnValue({ from });
     return { from, queries };
 }
-const token = (ids = [student.id], names = [student.name]) => createParentSessionToken({ studentId: ids[0], studentIds: ids, studentNames: names, parentName: student.name });
+const token = (ids = [student.id], names = [student.name]) => createParentSessionToken({ studentId: ids[0], studentIds: ids, studentNames: names, parentName: student.name, studentVersions: Object.fromEntries(ids.map(id => [id, student.updated_at])) });
 const request = (name = student.name, cookie = token()) => GET(new NextRequest("https://preview.invalid/api/parent/lookup?name=" + encodeURIComponent(name), { headers: { cookie: `${PARENT_SESSION_COOKIE}=${cookie}` } }));
 
 describe("native parent feedback route", () => {

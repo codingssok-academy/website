@@ -12,7 +12,7 @@ import { fakeNotionPage, fakeNotionPageId, fakeNotionStudent as student, fakeOth
 
 const fileId = "44444444-4444-4444-8444-444444444444";
 const fileUrl = "https://s3.us-west-2.amazonaws.com/secure.notion-static.com/fake/file.pdf?fake-signature=unit-only";
-const row = { ...student, status: "active", auth_user_id: null, school: null, grade: null, class: null };
+const row = { ...student, status: "active", auth_user_id: null, school: null, grade: null, class: null, updated_at: "2026-09-01T00:00:00Z" };
 const pdf = new TextEncoder().encode("%PDF-1.7\n% Fake test bytes only\n%%EOF");
 function setStudents(rows: unknown[]) {
     const builder = {
@@ -22,7 +22,7 @@ function setStudents(rows: unknown[]) {
     for (const method of [builder.select, builder.in, builder.eq]) method.mockReturnValue(builder);
     mocks.admin.mockReturnValue({ from: vi.fn(() => builder) });
 }
-function token() { return createParentSessionToken({ studentId: student.id, studentNames: [student.name] }); }
+function token() { return createParentSessionToken({ studentId: student.id, studentNames: [student.name], studentVersions: { [student.id]: row.updated_at } }); }
 function request(changes: Record<string, string> = {}, cookie = token(), headers: Record<string, string> = {}) {
     return GET(new NextRequest("https://preview.invalid/api/parent/feedback-pdf?" + new URLSearchParams({
         name: student.name, pageId: fakeNotionPageId, blockId: fileId, ...changes,

@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { requireTeacher } from "@/lib/auth-teacher";
 import { buildStudentAuthPassword } from "@/lib/auth-bridge";
+import { deactivateFreshStudent, StudentLifecycleError } from "@/lib/student-lifecycle";
 import {
     issueHashedStudentAccessCode,
     loadHashedStudentAccessCodeStatuses,
@@ -279,7 +280,8 @@ async function loadStudentAccounts(admin: NonNullable<ReturnType<typeof createAd
                 displayName: profile?.display_name || profile?.name || null,
                 authCreatedAt: authUser?.created_at || null,
                 lastSignInAt: authUser?.last_sign_in_at || null,
-                canDeleteAccount: Boolean(student.auth_user_id && !isProtectedProfile(profile)),
+                canDeleteAccount: !isProtectedProfile(profile) && (hashedMode || Boolean(student.auth_user_id)),
+                deleteIncludesParent: hashedMode,
                 deleteRecommended,
                 recommendationReason: deleteRecommended ? "운영 38명 명단 기준 밖 회원가입 계정" : null,
             };
@@ -368,6 +370,18 @@ async function updateStatusWithAdmin(admin: NonNullable<ReturnType<typeof create
             { success: false, error: "Student id and valid status are required." },
             { status: 400 },
         );
+    }
+
+    if (usesHashedStudentAccessCodes()) {
+        const { data: student, error } = await admin.from("students").select(HASHED_STUDENT_COLUMNS).eq("id", studentId).maybeSingle();
+        if (error || !student) throw new StudentLifecycleError("학생 정보를 확인하지 못했습니다.", 404);
+        if (status === "deactivated") {
+            await deactivateFreshStudent(admin, student);
+            return NextResponse.json(await loadStudentAccounts(admin), { headers: { "Cache-Control": "no-store" } });
+        }
+        if (student.status === "deactivated") {
+            throw new StudentLifecycleError("학생 등록 화면에서 이전 기록 복원 또는 새로 시작을 선택해주세요.");
+        }
     }
 
     const { error } = await admin
@@ -508,6 +522,17 @@ async function deactivateAccountWithAdmin(
             return NextResponse.json({ success: false, error: "The current admin account cannot be deactivated here." }, { status: 400 });
         }
 
+        if (usesHashedStudentAccessCodes()) {
+            const results = await Promise.all(["auth_user_id", "profile_id"].map(column =>
+                admin.from("students").select(HASHED_STUDENT_COLUMNS).eq(column, accountId)));
+            if (results.some(result => result.error)) throw new StudentLifecycleError("연결된 학생을 확인하지 못했습니다.", 503);
+            const linked = [...new Map(results.flatMap(result => result.data || []).map(row => [row.id, row])).values()];
+            if (linked.length) {
+                for (const row of linked) await deactivateFreshStudent(admin, row, actorUserId);
+                return NextResponse.json(await loadStudentAccounts(admin), { headers: { "Cache-Control": "no-store" } });
+            }
+        }
+
         const { data: profile, error: profileError } = await admin
             .from("profiles")
             .select(PROFILE_COLUMNS)
@@ -539,6 +564,11 @@ async function deactivateAccountWithAdmin(
 
     const row = student as unknown as StudentRow;
     const authUserId = row.auth_user_id;
+
+    if (usesHashedStudentAccessCodes()) {
+        await deactivateFreshStudent(admin, row, actorUserId);
+        return NextResponse.json(await loadStudentAccounts(admin), { headers: { "Cache-Control": "no-store" } });
+    }
 
     if (authUserId) {
         if (authUserId === actorUserId) {
@@ -596,7 +626,7 @@ export async function GET() {
     } catch (error) {
         return NextResponse.json(
             { success: false, error: error instanceof Error ? error.message : "Failed to load student accounts." },
-            { status: 500 },
+            { status: error instanceof StudentLifecycleError ? error.status : 500 },
         );
     }
 }
@@ -610,9 +640,9 @@ export async function PATCH(request: NextRequest) {
         const action = typeof body?.action === "string" ? body.action : "";
         const admin = createAdminClient();
         if (admin) {
-            if (action === "studentInfo") return updateStudentInfoWithAdmin(admin, body);
-            if (action === "studentLoginPin") return updateStudentLoginPinWithAdmin(admin, body);
-            return updateStatusWithAdmin(admin, body);
+            if (action === "studentInfo") return await updateStudentInfoWithAdmin(admin, body);
+            if (action === "studentLoginPin") return await updateStudentLoginPinWithAdmin(admin, body);
+            return await updateStatusWithAdmin(admin, body);
         }
 
         if (action === "studentLoginPin") {
@@ -626,7 +656,7 @@ export async function PATCH(request: NextRequest) {
     } catch (error) {
         return NextResponse.json(
             { success: false, error: error instanceof Error ? error.message : "Failed to update student account status." },
-            { status: 500 },
+            { status: error instanceof StudentLifecycleError ? error.status : 500 },
         );
     }
 }
@@ -638,13 +668,13 @@ export async function DELETE(request: NextRequest) {
 
         const body = await request.json().catch(() => ({}));
         const admin = createAdminClient();
-        if (admin) return deactivateAccountWithAdmin(admin, auth.userId, body);
+        if (admin) return await deactivateAccountWithAdmin(admin, auth.userId, body);
 
         return proxyStudentAccountsToRpc("studentAccountDelete", body);
     } catch (error) {
         return NextResponse.json(
             { success: false, error: error instanceof Error ? error.message : "Failed to deactivate student account." },
-            { status: 500 },
+            { status: error instanceof StudentLifecycleError ? error.status : 500 },
         );
     }
 }
