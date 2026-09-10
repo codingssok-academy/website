@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdminClient }));
 vi.mock("@/lib/auth-teacher", () => ({ requireTeacher: mocks.requireTeacher }));
 
-import { DELETE, PATCH } from "./route";
+import { DELETE, GET, PATCH } from "./route";
 
 function request(body: unknown) {
     return new NextRequest("https://www.codingssok.com/api/teacher/student-accounts", {
@@ -28,6 +28,39 @@ describe("student password administration in fresh database mode", () => {
 
     afterEach(() => {
         vi.unstubAllEnvs();
+    });
+
+    it.each([false, true])("hides archived students and their linked profiles even when Auth lookup fails (%s)", async authFails => {
+        const students = [
+            { id: "fake-active", name: "가짜동명", status: "active", auth_user_id: "fake-active-account" },
+            { id: "fake-pending", name: "가짜대기", status: "pending" },
+            { id: "fake-deleted", name: "가짜동명", status: "deactivated", auth_user_id: "fake-deleted-account", profile_id: "fake-deleted-profile" },
+            { id: "fake-profile-only", name: "가짜삭제둘", status: "deactivated", profile_id: "fake-profile-only-account" },
+        ];
+        const profiles = ["fake-active-account", "fake-deleted-account", "fake-deleted-profile", "fake-profile-only-account", "fake-real-orphan"]
+            .map(id => ({ id, name: "가짜계정", display_name: "가짜계정", role: "student", approval_status: "approved" }));
+        const update = vi.fn();
+        const remove = vi.fn();
+        const listUsers = vi.fn().mockResolvedValue(authFails
+            ? { data: null, error: { message: "fake auth lookup unavailable" } }
+            : { data: { users: profiles.map(profile => ({ id: profile.id })) }, error: null });
+        mocks.createAdminClient.mockReturnValue({
+            from: vi.fn((table: string) => table === "students"
+                ? { select: vi.fn(() => ({ order: vi.fn().mockResolvedValue({ data: students, error: null }) })), update, delete: remove }
+                : { select: vi.fn().mockResolvedValue({ data: profiles, error: null }), update, delete: remove }),
+            rpc: vi.fn().mockResolvedValue({ data: [], error: null }),
+            auth: { admin: { listUsers } },
+        });
+        for (let refresh = 0; refresh < 2; refresh += 1) {
+            const res = await GET();
+            const body = await res.json();
+            expect(res.status).toBe(200);
+            expect(body.students.map((student: { id: string }) => student.id)).toEqual(["fake-active", "fake-pending", "fake-real-orphan"]);
+            expect(body.stats).toMatchObject({ total: 2, linked: 1, unlinked: 1, approved: 1, pending: 1, deactivated: 0, orphan: 1 });
+            expect(Boolean(body.warning)).toBe(authFails);
+        }
+        expect(update).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
     });
 
     it("uses fresh student columns when checking account unlinking and still protects the actor", async () => {

@@ -239,9 +239,14 @@ async function loadStudentAccounts(admin: NonNullable<ReturnType<typeof createAd
 
     const profiles = new Map((profilesRes.data || []).map(profile => [profile.id, profile as ProfileRow]));
     const accessStatusByStudentId = new Map(accessCodeStatuses.map(status => [status.studentId, status]));
-    const linkedProfileIds = new Set<string>();
+    const rosterStudents = (studentsRes.data || []) as unknown as StudentRow[];
+    // Retained/deactivated roster links are still real links. Collect both IDs
+    // before hiding rows so an archived account cannot return as an orphan.
+    const linkedProfileIds = new Set(hashedMode ? rosterStudents.flatMap(student =>
+        [student.auth_user_id, student.profile_id].filter((id): id is string => Boolean(id)),
+    ) : []);
 
-    const allStudentAccounts = ((studentsRes.data || []) as unknown as StudentRow[])
+    const allStudentAccounts = rosterStudents
         .filter(student => student.class !== "admin")
         .map(student => {
             const profile = student.auth_user_id ? profiles.get(student.auth_user_id) || null : null;
@@ -281,7 +286,7 @@ async function loadStudentAccounts(admin: NonNullable<ReturnType<typeof createAd
         });
 
     const studentAccounts = hashedMode
-        ? allStudentAccounts
+        ? allStudentAccounts.filter(student => student.status !== "deactivated")
         : allStudentAccounts.filter(student => {
             if (ACTIVE_STUDENT_NAMES.has(normalizeStudentName(student.name))) {
                 return student.status !== "deactivated";
