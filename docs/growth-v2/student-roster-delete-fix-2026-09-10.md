@@ -26,3 +26,15 @@
 - 운영 DB 접속·실제 학생 삭제·원격 push·운영 배포는 하지 않았다. 이번 변경에는 DB migration이 필요 없다.
 
 외부 접속 차단·가짜 환경변수로 실행한 최종 Next.js 16.3.3 빌드도 통과했다(55/55 페이지). 운영 반영은 별도 명시적 배포 요청 후 진행한다.
+
+## 운영 배포 후속
+
+- 사용자가 후속 메시지에서 운영 배포를 승인했다.
+- 검증된 소스 `9c105f7bca12ccaa6ef5fb9d3fb26535be1824ef`를 원격 작업 브랜치에 push했다.
+- 운영 배포 ID: `dpl_4BVrTQ2zUi68jS4sTzy9rRkDsqRF`
+- 배포 주소: `codingssok-website-6ewdr306v-director-6826s-projects.vercel.app`
+- 이전 배포(복귀 대상): `dpl_99PcT3Sf7epPvyrL5GxtgRjxWs6M`
+- 이번 배포에서 DB 접속·변경, 실제 학생 삭제, 환경변수 변경은 하지 않았다.
+- 운영 빌드 READY 확인. Next.js 16.3.3 컴파일·타입 검사·55/55 페이지 생성 성공 후 도메인을 전환했다.
+- `www.codingssok.com`, `codingssok.com` 모두 위 신규 배포 연결 확인.
+- 실제 `/teacher/admin` 응답 200, 미로그인 `/api/teacher/parent-codes` GET 및 빈 본문 DELETE 응답 401 확인. 실학생 대상 삭제를 시험한 것은 아니다.
