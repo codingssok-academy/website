@@ -211,6 +211,53 @@ describe("parent code administration in fresh database mode", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("Cache-Control")).toBe("no-store");
         expect(rpc).toHaveBeenCalledWith("codingssok_admin_list_parent_code_display", { p_actor_id: "fake-real-admin" });
-        expect(body.rows.map((row: { code: string }) => row.code)).toEqual(["01234", ""]);
+        expect(body.rows.map((row: { code: string }) => row.code)).toEqual(["01234"]);
+    });
+
+    it("removes only the selected namesake from the roster and keeps it absent after refresh", async () => {
+        let students = [
+            { id: "fake-first", name: "가짜동명", status: "active" },
+            { id: "fake-second", name: "가짜동명", status: "active" },
+            { id: "fake-pending", name: "가짜미발급", status: "pending" },
+        ];
+        const updateEq = vi.fn(async (_column: string, id: string) => {
+            students = students.map(student => student.id === id ? { ...student, status: "deactivated" } : student);
+            return { error: null };
+        });
+        const update = vi.fn(() => ({ eq: updateEq }));
+        const physicalDelete = vi.fn();
+        const rpc = vi.fn().mockResolvedValue({ data: [], error: null });
+        const select = vi.fn(() => Object.assign(Promise.resolve({ data: students, error: null }), {
+            order: vi.fn().mockResolvedValue({ data: students, error: null }),
+        }));
+        mocks.createAdminClient.mockReturnValue({ rpc, from: vi.fn(() => ({ select, update, delete: physicalDelete })) });
+        const deleted = await DELETE(request({ name: "가짜동명", studentId: "fake-second" }));
+        expect(deleted.status).toBe(200);
+        expect((await deleted.json()).rows.map((row: { id: string }) => row.id)).toEqual(["fake-first", "fake-pending"]);
+        expect(updateEq).toHaveBeenCalledWith("id", "fake-second");
+        expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: "deactivated" }));
+        for (const purpose of ["student_login", "parent_access"]) {
+            expect(rpc).toHaveBeenCalledWith("codingssok_revoke_student_access_code", { p_student_id: "fake-second", p_purpose: purpose });
+        }
+        expect(physicalDelete).not.toHaveBeenCalled();
+        expect(students).toHaveLength(3);
+        const refreshed = await GET(new NextRequest("https://example.invalid/api/teacher/parent-codes"));
+        expect((await refreshed.json()).rows.map((row: { id: string }) => row.id)).toEqual(["fake-first", "fake-pending"]);
+    });
+
+    it.each([
+        { body: { name: "가짜동명" }, status: 409 },
+        { body: { name: "가짜동명", studentId: "missing-id" }, status: 404 },
+    ])("never guesses a deletion target ($status)", async ({ body, status }) => {
+        const update = vi.fn();
+        const rpc = vi.fn();
+        mocks.createAdminClient.mockReturnValue({ rpc, from: vi.fn(() => ({
+            select: vi.fn().mockResolvedValue({ data: [
+                { id: "fake-first", name: "가짜동명" }, { id: "fake-second", name: "가짜동명" },
+            ], error: null }), update,
+        })) });
+        expect((await DELETE(request(body))).status).toBe(status);
+        expect(update).not.toHaveBeenCalled();
+        expect(rpc).not.toHaveBeenCalled();
     });
 });

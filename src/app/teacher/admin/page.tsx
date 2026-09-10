@@ -54,10 +54,21 @@ export default function ParentCodeAdminPage() {
     const [knownCode, setKnownCode] = useState("");
     const [guideError, setGuideError] = useState("");
     const [checkingCode, setCheckingCode] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<ParentCodeRow | null>(null);
+    const [deleteCompleted, setDeleteCompleted] = useState(false);
+    const deletePanel = useRef<HTMLElement>(null);
+    const deleteRequestInFlight = useRef(false);
     const guidePanel = useRef<HTMLElement>(null);
     const guideRequestVersion = useRef(0);
 
     useEffect(() => () => { guideRequestVersion.current += 1; }, []);
+
+    useEffect(() => {
+        if (deleteTarget) {
+            deletePanel.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+            deletePanel.current?.focus();
+        }
+    }, [deleteTarget]);
 
     useEffect(() => {
         if (guideTarget) {
@@ -75,6 +86,8 @@ export default function ParentCodeAdminPage() {
     }, []);
 
     const loadRows = useCallback(async () => {
+        if (deleteRequestInFlight.current) return;
+        setDeleteTarget(null);
         closeGuideLookup();
         setLoading(true);
         setCanMutate(false);
@@ -230,9 +243,25 @@ export default function ParentCodeAdminPage() {
         }
     };
 
-    const deleteStudent = async (row: ParentCodeRow) => {
-        if (!window.confirm(`${row.name} 학생을 운영 명단에서 삭제할까요?\n\n삭제하면 학부모 인증번호가 제거되고, 앱과 웹 학부모 포털에서도 더 이상 인증되지 않습니다.`)) return;
-        await requestJson("DELETE", { name: row.name }, `${row.name} 학생을 운영 명단에서 삭제했습니다.`, `delete-${row.name}`);
+    const deleteStudent = (row: ParentCodeRow) => {
+        if (saving || deleteRequestInFlight.current) return;
+        closeGuideLookup();
+        setError("");
+        setNotice("");
+        setDeleteCompleted(false);
+        setDeleteTarget(row);
+    };
+
+    const confirmDeleteStudent = async () => {
+        if (!deleteTarget || deleteCompleted || deleteRequestInFlight.current) return;
+        deleteRequestInFlight.current = true;
+        try {
+            const result = await requestJson("DELETE", { name: deleteTarget.name, studentId: deleteTarget.studentId },
+                `${deleteTarget.name} 학생을 운영 명단에서 삭제했습니다. 기존 학습 기록은 보관됩니다.`, `delete-${deleteTarget.name}`);
+            if (result) setDeleteCompleted(true);
+        } finally {
+            deleteRequestInFlight.current = false;
+        }
     };
 
     const seedBaseline = async () => {
@@ -335,7 +364,7 @@ export default function ParentCodeAdminPage() {
                     <h1>학부모 코드 관리</h1>
                     <p>학생별 인증번호를 발급하고, 형제/자매는 같은 번호로 묶어서 학부모 포털 접근을 관리합니다.</p>
                 </div>
-                <button className="ghost-btn" onClick={loadRows} disabled={loading}>
+                <button className="ghost-btn" onClick={loadRows} disabled={loading || !!saving}>
                     <RefreshCw size={16} strokeWidth={2.4} />
                     새로고침
                 </button>
@@ -532,6 +561,28 @@ export default function ParentCodeAdminPage() {
                     </div>
                 </div>
 
+                {deleteTarget && (
+                    <section ref={deletePanel} tabIndex={-1} className="panel edit-panel" aria-label="학생 삭제 확인"
+                        onKeyDown={event => { if (event.key === "Escape" && !deleteRequestInFlight.current) setDeleteTarget(null); }}>
+                        <div className="panel-title">{deleteTarget.name} 학생 삭제 확인</div>
+                        {deleteCompleted ? (
+                            <p className="alert ok" role="status">운영 명단에서 삭제했습니다. 기존 학습 기록은 보관됩니다.</p>
+                        ) : (
+                            <>
+                                <p>이 학생을 운영 명단에서 삭제할까요?</p>
+                                <p className="hint">학생 로그인과 학부모 인증번호가 비활성화됩니다. 기존 학습 기록은 보관되며, 운영 명단에서는 제외됩니다.</p>
+                                {error && <p className="alert error" role="alert">{error}</p>}
+                            </>
+                        )}
+                        <div className="row-actions">
+                            {!deleteCompleted && <button className="danger-btn" onClick={confirmDeleteStudent} disabled={!canMutate || !!saving}>
+                                {saving === `delete-${deleteTarget.name}` ? "삭제 처리 중…" : "삭제 확인"}
+                            </button>}
+                            <button className="outline-btn" onClick={() => setDeleteTarget(null)} disabled={!!saving}>{deleteCompleted ? "확인" : "취소"}</button>
+                        </div>
+                    </section>
+                )}
+
                 {guideTarget && (
                     <section ref={guidePanel} tabIndex={-1} className="panel edit-panel" aria-label="안내문 인증번호 확인">
                         <div className="panel-title">{guideTarget.name} 학부모 안내문</div>
@@ -610,7 +661,7 @@ export default function ParentCodeAdminPage() {
                                                 <button className="mini-btn" onClick={() => startEdit(row)} disabled={!canMutate || saving === `edit-${row.name}`}>
                                                     편집
                                                 </button>
-                                                <button className="danger-btn" onClick={() => deleteStudent(row)} disabled={!canMutate || saving === `delete-${row.name}`}>
+                                                <button className="danger-btn" onClick={() => deleteStudent(row)} disabled={!canMutate || !!saving}>
                                                     학생 삭제
                                                 </button>
                                             </div>

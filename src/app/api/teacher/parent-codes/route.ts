@@ -366,7 +366,9 @@ async function loadHashedResponse(adminClient: AdminClient, actor: unknown) {
     if (studentsRes.error) throw new Error(studentsRes.error.message)
 
     const statusByStudentId = new Map(accessCodeStatuses.map(status => [status.studentId, status]))
-    const rows = ((studentsRes.data || []) as HashedStudentRow[]).map(student => {
+    // A deleted roster entry is retained in the DB for its learning history,
+    // but must not reappear in the operational list after DELETE or refresh.
+    const rows = ((studentsRes.data || []) as HashedStudentRow[]).filter(student => student.status !== 'deactivated').map(student => {
         const codeIssued = statusByStudentId.get(student.id)?.parentAccessIssued === true
         const codeUsable = codeIssued && student.status === 'active'
         return {
@@ -694,8 +696,17 @@ export async function DELETE(request: NextRequest) {
                 .from('students')
                 .select(HASHED_STUDENT_COLUMNS)
             if (listError) throw new Error(listError.message)
-            const existing = ((students || []) as HashedStudentRow[])
-                .find(student => normalizeName(student.name) === name) || null
+            const requestedStudentId = typeof body?.studentId === 'string' ? body.studentId.trim() : ''
+            const matches = ((students || []) as HashedStudentRow[]).filter(student =>
+                requestedStudentId ? student.id === requestedStudentId : normalizeName(student.name) === name,
+            )
+            if (matches.length > 1) {
+                return NextResponse.json(
+                    { success: false, error: '같은 이름의 학생이 여러 명입니다. 새로고침한 뒤 삭제할 학생을 다시 선택해주세요.' },
+                    { status: 409 },
+                )
+            }
+            const existing = matches[0] || null
             if (!existing) {
                 return NextResponse.json({ success: false, error: '학생을 찾지 못했습니다.' }, { status: 404 })
             }

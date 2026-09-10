@@ -20,6 +20,49 @@ const fakeRow = {
 const response = (data: Record<string, unknown>) => ({ ok: true, json: async () => ({ success: true, secureMode: true, canMutate: true, ...data }) });
 
 describe("parent code display and copyable guide", () => {
+    it("confirms roster removal, sends the selected student ID, and keeps it removed after refresh", async () => {
+        const nativeConfirm = vi.spyOn(window, "confirm");
+        const fetch = vi.fn().mockResolvedValueOnce(response({ rows: [fakeRow] }))
+            .mockResolvedValue(response({ rows: [] }));
+        vi.stubGlobal("fetch", fetch);
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: /^학생 삭제$/ }));
+        const panel = screen.getByRole("region", { name: "학생 삭제 확인" });
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(panel).toHaveTextContent("기존 학습 기록은 보관");
+        fireEvent.click(within(panel).getByRole("button", { name: /^삭제 확인$/ }));
+        await screen.findByText("표시할 학생이 없습니다.");
+        expect(nativeConfirm).not.toHaveBeenCalled();
+        expect(within(panel).getByRole("status")).toHaveTextContent("운영 명단에서 삭제했습니다");
+        expect(fetch.mock.calls[1][1].method).toBe("DELETE");
+        expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ name: fakeRow.name, studentId: fakeRow.studentId });
+        fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+        expect(within(screen.getByRole("table")).queryByText(fakeRow.name)).toBeNull();
+    });
+
+    it("does not send a deletion request when the confirmation is cancelled", async () => {
+        const fetch = vi.fn().mockResolvedValue(response({ rows: [fakeRow] }));
+        vi.stubGlobal("fetch", fetch);
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: /^학생 삭제$/ }));
+        fireEvent.click(within(screen.getByRole("region", { name: "학생 삭제 확인" })).getByRole("button", { name: "취소" }));
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(within(screen.getByRole("table")).getByText(fakeRow.name)).toBeInTheDocument();
+    });
+
+    it("shows a deletion failure next to the confirmation and preserves the row", async () => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ rows: [fakeRow] }))
+            .mockResolvedValueOnce({ ok: false, json: async () => ({ success: false, error: "삭제 권한을 확인하지 못했습니다." }) }));
+        render(<ParentCodeAdminPage />);
+        fireEvent.click(await screen.findByRole("button", { name: /^학생 삭제$/ }));
+        const panel = screen.getByRole("region", { name: "학생 삭제 확인" });
+        fireEvent.click(within(panel).getByRole("button", { name: /^삭제 확인$/ }));
+        expect(await within(panel).findByRole("alert")).toHaveTextContent("삭제 권한을 확인하지 못했습니다.");
+        expect(within(screen.getByRole("table")).getByText(fakeRow.name)).toBeInTheDocument();
+        expect(within(panel).queryByRole("status")).toBeNull();
+    });
+
     it("loads the saved code after leaving and reopening the page without reissuing", async () => {
         const fetch = vi.fn().mockResolvedValue(response({ rows: [{ ...fakeRow, code: "01234" }] }));
         vi.stubGlobal("fetch", fetch);
