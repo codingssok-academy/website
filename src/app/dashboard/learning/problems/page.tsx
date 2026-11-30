@@ -234,7 +234,17 @@ export default function ProblemHubPage() {
                     {activeTab === "external" && (
                         <ExternalTab extSolved={extSolved} setExtSolved={setExtSolved} userId={user?.id} />
                     )}
-                    {activeTab === "koi" && <RedirectTab href="/dashboard/learning/courses/12" label="정보올림피아드 대회 학습 카드" color="#1e40af" icon="emoji_events" desc="정보올림피아드 대회 학습 카드 410장. 책 페이지처럼 넘기며 알고리즘·실전 대비." />}
+                    {activeTab === "koi" && (
+                        <div style={{ display: "grid", gap: 12 }}>
+                            <a href="/learn/koi-beaver/index.html" style={{
+                                ...glassCard, display: "block", padding: "18px 24px",
+                                color: "#1e40af", fontWeight: 700, textAlign: "center",
+                            }}>
+                                비버챌린지 제출 연습 · 2020년 중등부 8문제
+                            </a>
+                            <RedirectTab href="/dashboard/learning/courses/12" label="정보올림피아드 대회 학습 카드" color="#1e40af" icon="emoji_events" desc="정보올림피아드 대회 학습 카드 410장. 책 페이지처럼 넘기며 알고리즘·실전 대비." />
+                        </div>
+                    )}
                     {activeTab === "challenges" && <RedirectTab href="/dashboard/learning/challenges" label="챌린지 페이지로 이동" color="#f59e0b" icon="bolt" desc="단계별 C언어 챌린지 7문제에 도전하세요. XP를 획득합니다." />}
                     {activeTab === "codegolf" && <RedirectTab href="/dashboard/learning/codegolf" label="코드골프 페이지로 이동" color="#10b981" icon="golf_course" desc="가장 짧은 코드로 문제를 풀어보세요! 리더보드에 도전하세요." />}
                 </motion.div>
